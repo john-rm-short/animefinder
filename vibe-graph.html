@@ -654,6 +654,13 @@
         if (neuralEnabled && neuralExtractor) embedVisibleNodes();
         fitToView();
         renderInspector(selectedId);
+        AF.translateForeignTitlesBatch(nodes.map(n => n.anime)).then(n => {
+          if (n > 0) {
+            if (selectedId) renderInspector(selectedId);
+            renderNodeTable();
+            requestDraw();
+          }
+        });
       }
 
       let lastVibePrompt = '';
@@ -798,7 +805,9 @@
         const node = nodes.find(n => n.id === nodeId);
         if (!node) return;
         const a = node.anime;
-        const title = AF.getDisplayTitle(a);
+        const titleInfo = AF.getTitleInfo(a);
+        const title = titleInfo.display;
+        const premiereInfo = AF.getPremiereInfo(a);
         const stNow = AF.getState();
         const wl = stNow.watchlist[a.id] || stNow.overrides[a.id] || null;
         const isInWatchlist = Boolean(stNow.watchlist[a.id]);
@@ -815,8 +824,10 @@
           <div style="display:flex;gap:12px;align-items:flex-start;">
             <img src="${AF.escapeHtml(AF.getCover(a))}" alt="${AF.escapeHtml(title)}" style="width:82px;height:114px;object-fit:cover;border-radius:10px;border:1px solid var(--border-strong);flex-shrink:0;">
             <div style="min-width:0;flex:1;">
-              <h2 style="margin:0 0 6px;font-size:15.5px;line-height:1.25;">${AF.escapeHtml(title)}</h2>
+              <h2 style="margin:0 0 4px;font-size:15.5px;line-height:1.25;">${AF.escapeHtml(title)}${titleInfo.isTranslated ? ' <span title="Auto-translated from foreign title" style="font-size:11px;color:var(--cyan);">🌐</span>' : ''}</h2>
+              ${titleInfo.isTranslated && titleInfo.subtitle ? `<div style="font-size:11px;color:var(--text-dim);margin-bottom:5px;">${AF.escapeHtml(titleInfo.subtitle)}</div>` : ''}
               <div class="meta-row" style="gap:5px;">
+                ${premiereInfo.label ? `<span class="badge ${premiereInfo.badgeClass}">${AF.escapeHtml(premiereInfo.shortLabel || premiereInfo.label)}</span>` : ''}
                 ${a.averageScore ? `<span class="badge badge-emerald">★ ${a.averageScore}%</span>` : ''}
                 <span class="badge badge-muted">Pop ${AF.formatCompactNumber(a.popularity)}</span>
                 <span class="badge badge-purple">${AF.escapeHtml(node.cluster)}</span>

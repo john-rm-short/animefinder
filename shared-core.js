@@ -175,10 +175,202 @@
       .trim();
   }
 
+  const NON_LATIN_RE = /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0e00-\u0e7f]/;
+  const ROMAJI_PARTICLE_RE = /\b(no|wa|ga|wo|ni|de|kara|made|desu|masu|shita|suru|naru|san|kun|chan|sama|sensei|sekai|mahou|shoujo|shounen|tensei|isekai|monogatari|gakuen|densetsu|senki|nikki|kibou|yume|koi|kami|maou|yuusha|kishi|majo|hime|ouji|seijo|akuyaku|reijou|boukensha|shoukanshi|meikyuu|danjon|koukou|chuugaku|ni wa|to iu|no tame|no naka|wo|e no|kara hajimeru|wa mou|ga suki)\b|[āīūēōĀĪŪĒŌ]/i;
+  const ENGLISH_WORD_RE = /\b(the|of|in|to|and|a|an|for|with|from|my|your|our|is|are|was|were|be|that|this|not|but|by|on|at|as|into|about|after|before|world|story|life|girl|boy|love|hero|magic|demon|knight|witch|king|queen|school|club|chronicle|chronicles|legend|record|tale|tales|sword|dragon|star|moon|night|nights|summer|winter|spring|autumn|day|days|time|soul|heart|shadow|blood|dark|light|blue|red|black|white|golden|silver|flower|sky|sea|city|island|house|room|cafe|dungeon|monster|slime|villainess|saint|princess|prince|guild|academy|diary|diaries|letter|song|melody|dream|memory|memories|secret|hunter|killer|assassin|detective|doctor|sister|brother|friend|daughter|son|wife|husband|god|goddess|angel|devil|ghost|spirit|cat|dog|wolf|fox|season|part|movie|war|battle|game|reincarnated|another|level|skill|cheat|weakest|strongest|return|revenge|journey|adventure|atelier|beyond|zero|heroine|master|lord|empire|kingdom|chronicle)\b/i;
+
+  const translatedTitleMap = new Map(); // animeId -> English translation
+  const TTL_TRANSLATION = 7 * 24 * 60 * 60 * 1000;
+
+  function isLikelyEnglishText(str) {
+    const s = String(str || '').trim();
+    if (s.length < 3 || NON_LATIN_RE.test(s)) return false;
+    const hasEn = ENGLISH_WORD_RE.test(s);
+    const hasRomaji = ROMAJI_PARTICLE_RE.test(s);
+    if (hasEn && !hasRomaji) return true;
+    // Allow short English-only titles with spaces if they have multiple English cues
+    if (hasEn) {
+      const enMatches = (s.match(new RegExp(ENGLISH_WORD_RE.source, 'gi')) || []).length;
+      const romajiMatches = (s.match(new RegExp(ROMAJI_PARTICLE_RE.source, 'gi')) || []).length;
+      return enMatches > romajiMatches;
+    }
+    return false;
+  }
+
+  function pickEnglishSynonym(anime) {
+    const syns = Array.isArray(anime?.synonyms) ? anime.synonyms : [];
+    const romajiLow = String(anime?.title?.romaji || '').trim().toLowerCase();
+    let best = '';
+    let bestScore = 0;
+    for (const raw of syns) {
+      const s = String(raw || '').trim();
+      if (!s || s.length < 4 || NON_LATIN_RE.test(s)) continue;
+      if (s.toLowerCase() === romajiLow) continue;
+      if (!isLikelyEnglishText(s)) continue;
+      // Prefer full multi-word English titles over short acronyms
+      const words = s.split(/\s+/).length;
+      const score = words * 3 + Math.min(s.length, 40) * 0.1;
+      if (score > bestScore) {
+        bestScore = score;
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  function getTitleInfo(anime) {
+    if (!anime) {
+      return { display: 'Untitled', subtitle: '', original: '', isTranslated: false, hasOfficialEnglish: false, needsTranslation: false };
+    }
+    if (typeof anime.title === 'string') {
+      const id = Number(anime.id);
+      const cached = id ? translatedTitleMap.get(id) : '';
+      const raw = anime.title.trim() || 'Untitled';
+      if (cached && cached.toLowerCase() !== raw.toLowerCase()) {
+        return { display: cached, subtitle: raw, original: raw, isTranslated: true, hasOfficialEnglish: false, needsTranslation: false };
+      }
+      const needs = NON_LATIN_RE.test(raw) || (!isLikelyEnglishText(raw) && ROMAJI_PARTICLE_RE.test(raw));
+      return { display: raw, subtitle: anime.originalTitle && anime.originalTitle !== raw ? anime.originalTitle : '', original: raw, isTranslated: false, hasOfficialEnglish: !needs, needsTranslation: needs };
+    }
+
+    const id = Number(anime.id);
+    const eng = String(anime.title?.english || '').trim();
+    const romaji = String(anime.title?.romaji || '').trim();
+    const native = String(anime.title?.native || '').trim();
+    const original = romaji || native || eng || 'Untitled';
+
+    // Tier 1: Official English title (must actually be Latin script)
+    if (eng && !NON_LATIN_RE.test(eng)) {
+      const sub = romaji && romaji.toLowerCase() !== eng.toLowerCase() ? romaji : '';
+      return { display: eng, subtitle: sub, original, isTranslated: false, hasOfficialEnglish: true, needsTranslation: false };
+    }
+
+    // Tier 2: Verified English synonym from AniList synonyms[]
+    const enSyn = pickEnglishSynonym(anime);
+    if (enSyn) {
+      const sub = romaji && romaji.toLowerCase() !== enSyn.toLowerCase() ? romaji : native;
+      return { display: enSyn, subtitle: sub, original, isTranslated: false, hasOfficialEnglish: true, needsTranslation: false };
+    }
+
+    // Tier 3: Cached automatic English translation
+    const cached = id ? translatedTitleMap.get(id) : '';
+    if (cached && cached.toLowerCase() !== original.toLowerCase()) {
+      return { display: cached, subtitle: romaji || native, original, isTranslated: true, hasOfficialEnglish: false, needsTranslation: false };
+    }
+
+    // Check if the fallback title is already plain English (e.g., "FLCL", "TRIGUN", "Cowboy Bebop")
+    const fallback = romaji || native || eng || 'Untitled';
+    const isForeign = NON_LATIN_RE.test(fallback) || (!isLikelyEnglishText(fallback) && (Boolean(native) || ROMAJI_PARTICLE_RE.test(fallback)));
+    return {
+      display: fallback,
+      subtitle: (romaji && native && romaji !== native && fallback === romaji) ? '' : '',
+      original,
+      isTranslated: false,
+      hasOfficialEnglish: !isForeign,
+      needsTranslation: Boolean(id && isForeign && (native || romaji))
+    };
+  }
+
   function getDisplayTitle(anime) {
-    if (!anime) return 'Untitled';
-    if (typeof anime.title === 'string') return anime.title;
-    return anime.title?.english || anime.title?.romaji || anime.title?.native || 'Untitled';
+    return getTitleInfo(anime).display;
+  }
+
+  async function translateTextToEnglish(text, sourceLang = 'auto') {
+    const clean = String(text || '').trim();
+    if (!clean) return '';
+    // 1. Primary: Google Translate public client=gtx endpoint (CORS-friendly, strong CJK/JP accuracy)
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4500);
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=en&dt=t&q=${encodeURIComponent(clean)}`;
+      const res = await fetch(url, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const translated = Array.isArray(json?.[0])
+          ? json[0].map(seg => (Array.isArray(seg) ? seg[0] : '')).join('').trim()
+          : '';
+        if (translated && !NON_LATIN_RE.test(translated)) {
+          return translated.replace(/\s+/g, ' ').trim();
+        }
+      }
+    } catch {}
+
+    // 2. Fallback: MyMemory public translation API
+    try {
+      const lp = sourceLang === 'auto' ? 'ja' : sourceLang;
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 4500);
+      const res = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(clean)}&langpair=${encodeURIComponent(lp)}|en`, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const translated = String(json?.responseData?.translatedText || '').trim();
+        if (translated && !NON_LATIN_RE.test(translated) && !/^MYMEMORY WARNING/i.test(translated)) {
+          return translated.replace(/\s+/g, ' ').trim();
+        }
+      }
+    } catch {}
+    return '';
+  }
+
+  async function translateForeignTitlesBatch(animeList) {
+    const list = Array.isArray(animeList) ? animeList : [];
+    const seen = new Set();
+    const toTranslate = [];
+    let changedCount = 0;
+
+    for (const anime of list) {
+      if (!anime || typeof anime !== 'object') continue;
+      const id = Number(anime.id);
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+
+      const info = getTitleInfo(anime);
+      if (!info.needsTranslation) continue;
+
+      const cacheKey = `en_title_v1_${id}`;
+      const cached = await cacheGet(cacheKey);
+      if (cached && typeof cached.en === 'string') {
+        if (cached.en) {
+          translatedTitleMap.set(id, cached.en);
+          changedCount++;
+        }
+        continue;
+      }
+      toTranslate.push(anime);
+    }
+
+    if (!toTranslate.length) return changedCount;
+
+    const originToLang = { JP: 'ja', CN: 'zh-CN', TW: 'zh-TW', KR: 'ko' };
+    const concurrency = 4;
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < toTranslate.length) {
+        const anime = toTranslate[cursor++];
+        const id = Number(anime.id);
+        const native = String(anime.title?.native || '').trim();
+        const romaji = String(anime.title?.romaji || (typeof anime.title === 'string' ? anime.title : '')).trim();
+        const srcText = native || romaji;
+        const srcLang = native ? (originToLang[anime.countryOfOrigin] || 'auto') : (originToLang[anime.countryOfOrigin] || 'ja');
+        if (!srcText) continue;
+
+        const translated = await translateTextToEnglish(srcText, srcLang);
+        if (translated && translated.toLowerCase() !== romaji.toLowerCase() && translated.toLowerCase() !== native.toLowerCase()) {
+          translatedTitleMap.set(id, translated);
+          await cacheSet(`en_title_v1_${id}`, { en: translated }, TTL_TRANSLATION);
+          changedCount++;
+        } else {
+          // Cache empty result briefly so we don't keep retrying identical proper nouns
+          await cacheSet(`en_title_v1_${id}`, { en: '' }, TTL_STABLE);
+        }
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, toTranslate.length) }, worker));
+    return changedCount;
   }
 
   // Strict URL scheme sanitizer: blocks javascript:, data:, vbscript:, etc.
@@ -1304,6 +1496,7 @@
     countryOfOrigin
     source
     title { romaji english native }
+    synonyms
     coverImage { large medium color }
     bannerImage
     format
@@ -1312,6 +1505,7 @@
     duration
     season
     seasonYear
+    startDate { year month day }
     averageScore
     meanScore
     popularity
@@ -1397,7 +1591,158 @@
 
   function isSequelOrRecap(anime) {
     const edges = anime?.relations?.edges || [];
-    return edges.some(e => e?.relationType === 'PREQUEL' || e?.relationType === 'SUMMARY' || e?.relationType === 'PARENT');
+    if (edges.some(e => e?.relationType === 'PREQUEL' || e?.relationType === 'SUMMARY' || e?.relationType === 'PARENT')) {
+      return true;
+    }
+    // Safety fallback for newly announced sequels not yet linked on AniList
+    const titles = [anime?.title?.english, anime?.title?.romaji, typeof anime?.title === 'string' ? anime.title : ''].filter(Boolean).join(' ');
+    return /\b(Season\s*[2-9]|S[2-9]\b|[2-9](?:nd|rd|th)\s+Season|Part\s*[2-9]|Cour\s*[2-9]|Final\s+Season)\b/i.test(titles);
+  }
+
+  // Denotes brand-new Series Premieres vs Returning Season Premieres
+  function getPremiereInfo(anime, episodeNum = null) {
+    if (!anime) return { type: 'none', label: '', shortLabel: '', badgeClass: '', isSeriesPremiere: false, isAnyPremiere: false };
+    const isSeq = isSequelOrRecap(anime);
+    const isEpisodic = !anime.format || ['TV', 'ONA', 'TV_SHORT'].includes(anime.format);
+    const ep = episodeNum ?? (anime._recentEp || (anime.nextAiringEpisode?.episode === 1 ? 1 : null));
+    const isEp1 = Number(ep) === 1;
+
+    if (isEp1 && isEpisodic) {
+      if (!isSeq) {
+        return {
+          type: 'series_premiere',
+          label: '★ Series Premiere',
+          shortLabel: '★ Series Premiere',
+          badgeClass: 'badge-premiere',
+          isSeriesPremiere: true,
+          isAnyPremiere: true
+        };
+      }
+      return {
+        type: 'season_premiere',
+        label: '🎬 Season Premiere',
+        shortLabel: '🎬 Season Premiere',
+        badgeClass: 'badge-purple',
+        isSeriesPremiere: false,
+        isAnyPremiere: true
+      };
+    }
+
+    if (anime.status === 'NOT_YET_RELEASED' && isEpisodic) {
+      if (!isSeq) {
+        return {
+          type: 'new_series',
+          label: '★ Series Premiere',
+          shortLabel: '★ New Series',
+          badgeClass: 'badge-premiere',
+          isSeriesPremiere: true,
+          isAnyPremiere: true
+        };
+      }
+      return {
+        type: 'sequel_upcoming',
+        label: '↩ Returning Season',
+        shortLabel: '↩ Sequel',
+        badgeClass: 'badge-muted',
+        isSeriesPremiere: false,
+        isAnyPremiere: false
+      };
+    }
+
+    return { type: 'none', label: '', shortLabel: '', badgeClass: '', isSeriesPremiere: false, isAnyPremiere: false };
+  }
+
+  // Classifies upcoming anime by distance from release:
+  // next_week (<=7d), next_month (8-30d), next_quarter (31-95d), this_year (96-365d), tbd_later (>365d or TBA)
+  const UPCOMING_BUCKETS = [
+    { id: 'next_week', icon: '⚡', label: 'Next Week', desc: 'Premieres within 7 days' },
+    { id: 'next_month', icon: '📅', label: 'Next Month', desc: '8 – 30 days away' },
+    { id: 'next_quarter', icon: '🗓️', label: 'Next Quarter', desc: '1 – 3 months away' },
+    { id: 'this_year', icon: '📆', label: 'This Year', desc: '3 – 12 months away' },
+    { id: 'tbd_later', icon: '🔭', label: 'TBD / Later', desc: 'More than a year away or unscheduled' }
+  ];
+
+  function classifyUpcomingHorizon(anime, now = new Date()) {
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const DAY_MS = 86400000;
+    const sd = anime?.startDate || {};
+    const seasonMonthMap = { WINTER: 1, SPRING: 4, SUMMER: 7, FALL: 10 };
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+    let targetMs = null;
+    let precision = 'none';
+    let dateLabel = 'TBA';
+
+    if (anime?.nextAiringEpisode?.airingAt && anime.nextAiringEpisode.episode === 1) {
+      targetMs = anime.nextAiringEpisode.airingAt * 1000;
+      precision = 'exact';
+      const d = new Date(targetMs);
+      dateLabel = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: d.getFullYear() !== now.getFullYear() ? 'numeric' : undefined });
+    } else if (sd.year && sd.month && sd.day) {
+      targetMs = new Date(sd.year, sd.month - 1, sd.day).getTime();
+      precision = 'day';
+      const d = new Date(targetMs);
+      dateLabel = d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: sd.year !== now.getFullYear() ? 'numeric' : undefined });
+    } else if (sd.year && sd.month) {
+      // Mid-month estimate for bucketing, start-of-month if current month
+      const isCurrentOrNextMonth = (sd.year === now.getFullYear() && sd.month <= now.getMonth() + 2) || (now.getMonth() === 11 && sd.year === now.getFullYear() + 1 && sd.month === 1);
+      targetMs = new Date(sd.year, sd.month - 1, isCurrentOrNextMonth ? 15 : 15).getTime();
+      precision = 'month';
+      dateLabel = `${monthNames[sd.month - 1]} ${sd.year}`;
+    } else if (anime?.season && anime?.seasonYear && seasonMonthMap[anime.season]) {
+      const m = seasonMonthMap[anime.season];
+      targetMs = new Date(anime.seasonYear, m - 1, 10).getTime();
+      precision = 'season';
+      const sCap = anime.season.charAt(0) + anime.season.slice(1).toLowerCase();
+      dateLabel = `${sCap} ${anime.seasonYear}`;
+    } else if (sd.year || anime?.seasonYear) {
+      const yr = sd.year || anime.seasonYear;
+      precision = 'year';
+      dateLabel = String(yr);
+      // Year-only date: if it's the current year (or next year when currently Nov/Dec), treat as within the year window
+      if (yr === now.getFullYear() || (now.getMonth() >= 10 && yr === now.getFullYear() + 1)) {
+        return {
+          bucket: 'this_year',
+          dateLabel,
+          countdownLabel: dateLabel,
+          sortDays: 240,
+          precision
+        };
+      }
+      return {
+        bucket: 'tbd_later',
+        dateLabel,
+        countdownLabel: dateLabel,
+        sortDays: Math.max(400, (yr - now.getFullYear()) * 365),
+        precision
+      };
+    }
+
+    if (targetMs === null) {
+      return { bucket: 'tbd_later', dateLabel: 'TBA', countdownLabel: 'TBA', sortDays: 99999, precision: 'none' };
+    }
+
+    const daysUntil = Math.ceil((targetMs - startOfToday) / DAY_MS);
+
+    if (daysUntil <= 7 && (precision === 'exact' || precision === 'day')) {
+      const cd = daysUntil <= 0 ? 'Today!' : daysUntil === 1 ? 'Tomorrow' : `In ${daysUntil}d`;
+      return { bucket: 'next_week', dateLabel, countdownLabel: `${cd} · ${dateLabel}`, sortDays: Math.max(0, daysUntil), precision };
+    }
+    if (daysUntil <= 30) {
+      const cd = precision === 'exact' || precision === 'day'
+        ? (daysUntil <= 14 ? `In ${daysUntil}d` : `In ${Math.round(daysUntil / 7)}w`)
+        : dateLabel;
+      return { bucket: 'next_month', dateLabel, countdownLabel: precision === 'month' || precision === 'season' ? dateLabel : `${cd} · ${dateLabel}`, sortDays: Math.max(8, daysUntil), precision };
+    }
+    if (daysUntil <= 95) {
+      const weeks = Math.max(4, Math.round(daysUntil / 7));
+      const cd = precision === 'exact' || precision === 'day' ? `In ~${weeks}w · ${dateLabel}` : dateLabel;
+      return { bucket: 'next_quarter', dateLabel, countdownLabel: cd, sortDays: daysUntil, precision };
+    }
+    if (daysUntil <= 365) {
+      return { bucket: 'this_year', dateLabel, countdownLabel: dateLabel, sortDays: daysUntil, precision };
+    }
+    return { bucket: 'tbd_later', dateLabel, countdownLabel: dateLabel, sortDays: daysUntil, precision };
   }
 
   async function anilistQuery(query, variables = {}, { cacheKey = null, ttl = TTL_DYNAMIC } = {}) {
@@ -2197,8 +2542,11 @@
       }
     }
     activeModalAnime = anime;
-    // Always verify factual EN dub status via root Media(id) if not yet cached
-    await verifyDubStatusBatch([anime]);
+    // Always verify factual EN dub status and resolve foreign title English translation in parallel
+    await Promise.all([
+      verifyDubStatusBatch([anime]),
+      translateForeignTitlesBatch([anime])
+    ]);
 
     const state = getState();
     const wl = state.watchlist[anime.id] || null;
@@ -2207,7 +2555,9 @@
     const curRating = Number(wl?.rating ?? ovr?.rating ?? 0);
     const curProgress = Number(wl?.progress ?? ovr?.progress ?? 0);
     const curNotes = wl?.notes ?? ovr?.notes ?? '';
-    const title = getDisplayTitle(anime);
+    const titleInfo = getTitleInfo(anime);
+    const title = titleInfo.display;
+    const premiereInfo = getPremiereInfo(anime);
     const cover = getCover(anime);
     const studioNodes = anime.studios?.nodes || [];
     const studiosHtml = studioNodes.length
@@ -2240,7 +2590,15 @@
       <div class="detail-hero">
         <img class="detail-cover" src="${escapeHtml(cover)}" alt="${escapeHtml(title)} cover">
         <div style="display:flex;flex-direction:column;gap:10px;min-width:0;">
+          ${titleInfo.subtitle || titleInfo.isTranslated ? `
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12px;color:var(--text-muted);">
+              ${titleInfo.isTranslated ? `<span class="badge badge-cyan" title="Auto-translated to English from foreign title">🌐 EN Translation</span>` : ''}
+              ${titleInfo.subtitle ? `<span>Original: <strong style="color:var(--text);">${escapeHtml(titleInfo.subtitle)}</strong></span>` : ''}
+              ${anime.title?.native && anime.title.native !== titleInfo.subtitle ? `<span style="color:var(--text-dim);">(${escapeHtml(anime.title.native)})</span>` : ''}
+            </div>
+          ` : ''}
           <div class="meta-row">
+            ${premiereInfo.label ? `<span class="badge ${premiereInfo.badgeClass}">${escapeHtml(premiereInfo.label)}</span>` : ''}
             ${anime.averageScore ? `<span class="badge badge-emerald">★ ${anime.averageScore}%</span>` : ''}
             ${anime.format ? `<span class="badge badge-accent">${escapeHtml(anime.format)}</span>` : ''}
             ${sourceLabel ? `<span class="badge ${anime.source === 'ORIGINAL' ? 'badge-amber' : 'badge-purple'}">${anime.source === 'ORIGINAL' ? '★ Anime Original' : escapeHtml(sourceLabel)}</span>` : ''}
@@ -2661,10 +3019,15 @@
     getTopSubgenreTags,
     getKeyStaff,
     isSequelOrRecap,
+    getPremiereInfo,
+    UPCOMING_BUCKETS,
+    classifyUpcomingHorizon,
     escapeHtml,
     stripHtml,
     safeUrl,
+    getTitleInfo,
     getDisplayTitle,
+    translateForeignTitlesBatch,
     getCover,
     normalizeStatus,
     formatCompactNumber,

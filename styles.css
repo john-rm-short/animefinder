@@ -395,6 +395,12 @@ button {
 .badge-rose { background: rgba(251, 113, 133, 0.18); color: #fecdd3; border: 1px solid rgba(251, 113, 133, 0.35); }
 .badge-cyan { background: rgba(56, 189, 248, 0.18); color: #bae6fd; border: 1px solid rgba(56, 189, 248, 0.35); }
 .badge-purple { background: rgba(192, 132, 252, 0.18); color: #e9d5ff; border: 1px solid rgba(192, 132, 252, 0.35); }
+.badge-premiere {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.28), rgba(236, 72, 153, 0.28));
+  color: #fef08a;
+  border: 1px solid rgba(251, 191, 36, 0.65);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.2);
+}
 .badge-muted { background: rgba(148, 163, 184, 0.14); color: var(--text-muted); border: 1px solid rgba(148, 163, 184, 0.2); }
 
 /* High-contrast opaque dark pill backing for badges overlaid on bright cover art */
@@ -417,6 +423,12 @@ button {
 .anime-card-overlay-bottom .badge-cyan { color: #7dd3fc; border-color: rgba(56, 189, 248, 0.75); }
 .anime-card-overlay-top .badge-purple,
 .anime-card-overlay-bottom .badge-purple { color: #e9d5ff; border-color: rgba(192, 132, 252, 0.75); }
+.anime-card-overlay-top .badge-premiere,
+.anime-card-overlay-bottom .badge-premiere {
+  background: linear-gradient(135deg, rgba(180, 83, 9, 0.94), rgba(157, 23, 77, 0.94));
+  color: #fef08a;
+  border-color: rgba(253, 224, 71, 0.85);
+}
 .anime-card-overlay-top .badge-muted,
 .anime-card-overlay-bottom .badge-muted { color: #e2e8f0; border-color: rgba(148, 163, 184, 0.45); }
 
@@ -619,6 +631,44 @@ button {
   border-color: rgba(129, 140, 248, 0.45);
   box-shadow: var(--shadow-md);
 }
+.anime-card.is-premiere {
+  border-color: rgba(251, 191, 36, 0.48);
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.14);
+}
+.anime-card.is-premiere:hover {
+  border-color: rgba(253, 224, 71, 0.8);
+}
+.title-orig-sub {
+  font-size: 10.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: -2px;
+}
+.upcoming-bucket {
+  margin-bottom: 22px;
+  scroll-margin-top: 82px;
+}
+.upcoming-bucket:last-child { margin-bottom: 0; }
+.upcoming-bucket-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+.upcoming-bucket[data-bucket="next_week"] .upcoming-bucket-header { border-left-color: var(--amber); }
+.upcoming-bucket[data-bucket="next_month"] .upcoming-bucket-header { border-left-color: var(--cyan); }
+.upcoming-bucket[data-bucket="next_quarter"] .upcoming-bucket-header { border-left-color: var(--purple); }
+.upcoming-bucket[data-bucket="this_year"] .upcoming-bucket-header { border-left-color: var(--emerald); }
+.upcoming-bucket[data-bucket="tbd_later"] .upcoming-bucket-header { border-left-color: var(--text-dim); }
 .anime-card-cover-wrap {
   position: relative;
   aspect-ratio: 3 / 4;
@@ -749,6 +799,11 @@ button {
   transition: border-color 0.15s;
 }
 .schedule-item:hover { border-color: var(--accent); }
+.schedule-item.is-premiere {
+  border-left: 3px solid var(--amber);
+  background: linear-gradient(90deg, rgba(251, 191, 36, 0.1), var(--bg-card) 42%);
+}
+.schedule-item.is-premiere:hover { border-color: var(--amber); }
 .schedule-item.dub-release {
   border-left: 3px solid var(--cyan);
   background: rgba(56, 189, 248, 0.07);

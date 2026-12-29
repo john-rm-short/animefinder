@@ -54,6 +54,9 @@
             <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);cursor:pointer;">
               <input type="checkbox" id="releasesJpOnly" checked> JP Anime only
             </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--amber);font-weight:600;cursor:pointer;" title="Show only Episode 1 series &amp; season premieres">
+              <input type="checkbox" id="releasesPremieresOnly"> ★ Premieres only
+            </label>
             <select id="lengthFilterSelect" class="select" aria-label="Filter by Format and Length">
               <option value="all">Length: All</option>
               <option value="tv">TV (20m+)</option>
@@ -85,6 +88,9 @@
             <div id="scheduleRangeLabel" style="font-size:12px;color:var(--text-muted);margin-top:2px;">Loading local week bounds...</div>
           </div>
           <div class="meta-row">
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--amber);font-weight:600;cursor:pointer;" title="Show only Episode 1 series &amp; season premieres this week">
+              <input type="checkbox" id="schedulePremieresOnly"> ★ Premieres only
+            </label>
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-muted);cursor:pointer;" title="Show separate delayed EN Dub release entries alongside JP Sub episodes">
               <input type="checkbox" id="scheduleShowDubs" checked> Show Delayed Dubs
             </label>
@@ -243,17 +249,24 @@
     <!-- TAB 4: RADAR -->
     <section id="tab-radar" class="tab-panel" role="tabpanel" hidden>
       <div class="panel" style="margin-bottom:18px;">
-        <div class="panel-header">
+        <div class="panel-header" style="margin-bottom:10px;">
           <div>
             <h2 class="panel-title">Upcoming Anime Radar</h2>
-            <div style="font-size:12px;color:var(--text-muted);">Most anticipated upcoming releases (<code>NOT_YET_RELEASED</code>)</div>
+            <div id="upcomingMeta" style="font-size:12px;color:var(--text-muted);">Separated by distance from release (Next Week → TBD / Later)</div>
           </div>
           <div class="meta-row">
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+              <input type="checkbox" id="upcomingJpOnly" checked> JP Anime only
+            </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--amber);font-weight:600;cursor:pointer;" title="Hide sequels &amp; returning seasons to browse only brand-new series premieres">
+              <input type="checkbox" id="upcomingPremieresOnly"> ★ Series Premieres only
+            </label>
             <a class="btn btn-sm btn-cyan" href="#radarFeedsAnchor">↓ ANN &amp; Trailers</a>
             <button type="button" class="btn btn-sm" id="refreshUpcomingBtn">↻ Refresh</button>
           </div>
         </div>
-        <div id="upcomingGrid" class="anime-grid"></div>
+        <div class="pills-row" id="upcomingHorizonBar" style="margin-bottom:14px;" aria-label="Filter upcoming releases by timeframe"></div>
+        <div id="upcomingSections"></div>
       </div>
 
       <div class="grid-2" id="radarFeedsAnchor" style="scroll-margin-top:80px;">
@@ -356,6 +369,8 @@
       let releasesCache = [];
       let tmdbExtraByAnimeId = new Map();
       let scheduleCache = [];
+      let upcomingCache = [];
+      let activeUpcomingHorizon = 'all';
       let wlFilterStatus = 'All';
       let archiveMode = 'year';
       let loadedTabs = new Set();
@@ -435,29 +450,40 @@
               searchDropdown.innerHTML = `<div style="padding:14px;color:var(--text-muted);">No titles matched "${AF.escapeHtml(q)}".</div>`;
               return;
             }
-            searchDropdown.innerHTML = results.map(m => {
-              const title = AF.getDisplayTitle(m);
-              const wl = AF.getState().watchlist[m.id];
-              return `
-                <div class="search-item" data-id="${m.id}" role="option">
-                  <img src="${AF.escapeHtml(AF.getCover(m))}" alt="">
-                  <div style="flex:1;min-width:0;">
-                    <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${AF.escapeHtml(title)}</div>
-                    <div style="font-size:11.5px;color:var(--text-muted);">
-                      ${AF.escapeHtml(m.format || '')} ${m.seasonYear ? '· ' + m.seasonYear : ''} ${m.averageScore ? '· ★ ' + m.averageScore + '%' : ''}
-                      ${wl ? `· <span style="color:var(--emerald);">${AF.escapeHtml(wl.status)}</span>` : ''}
+            const renderSearchResults = () => {
+              searchDropdown.innerHTML = results.map(m => {
+                const ti = AF.getTitleInfo(m);
+                const wl = AF.getState().watchlist[m.id];
+                const prem = AF.getPremiereInfo(m);
+                return `
+                  <div class="search-item" data-id="${m.id}" role="option">
+                    <img src="${AF.escapeHtml(AF.getCover(m))}" alt="">
+                    <div style="flex:1;min-width:0;">
+                      <div style="font-weight:700;font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                        ${AF.escapeHtml(ti.display)}${ti.isTranslated ? ' <span title="Auto-translated to English" style="font-size:11px;color:var(--cyan);">🌐</span>' : ''}
+                      </div>
+                      ${ti.isTranslated && ti.subtitle ? `<div style="font-size:11px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${AF.escapeHtml(ti.subtitle)}</div>` : ''}
+                      <div style="font-size:11.5px;color:var(--text-muted);">
+                        ${AF.escapeHtml(m.format || '')} ${m.seasonYear ? '· ' + m.seasonYear : ''} ${m.averageScore ? '· ★ ' + m.averageScore + '%' : ''}
+                        ${prem.isSeriesPremiere ? '· <span style="color:var(--amber);font-weight:700;">★ Series Premiere</span>' : ''}
+                        ${wl ? `· <span style="color:var(--emerald);">${AF.escapeHtml(wl.status)}</span>` : ''}
+                      </div>
                     </div>
+                    <a class="btn btn-xs btn-cyan" href="./vibe-graph.html?seed=${m.id}" onclick="event.stopPropagation();">Graph</a>
+                    <a class="btn btn-xs" href="./eclectic-lab.html?tab=arithmetic&seed=${m.id}" onclick="event.stopPropagation();">± Arith</a>
                   </div>
-                  <a class="btn btn-xs btn-cyan" href="./vibe-graph.html?seed=${m.id}" onclick="event.stopPropagation();">Graph</a>
-                  <a class="btn btn-xs" href="./eclectic-lab.html?tab=arithmetic&seed=${m.id}" onclick="event.stopPropagation();">± Arith</a>
-                </div>
-              `;
-            }).join('');
-            searchDropdown.querySelectorAll('.search-item').forEach((row, idx) => {
-              row.addEventListener('click', () => {
-                searchDropdown.classList.remove('open');
-                AF.openDetailModal(results[idx]);
+                `;
+              }).join('');
+              searchDropdown.querySelectorAll('.search-item').forEach((row, idx) => {
+                row.addEventListener('click', () => {
+                  searchDropdown.classList.remove('open');
+                  AF.openDetailModal(results[idx]);
+                });
               });
+            };
+            renderSearchResults();
+            AF.translateForeignTitlesBatch(results).then(n => {
+              if (n > 0 && searchDropdown.classList.contains('open')) renderSearchResults();
             });
           } catch (err) {
             searchDropdown.innerHTML = `<div style="padding:14px;color:var(--rose);">Search failed: ${AF.escapeHtml(err.message)}</div>`;
@@ -476,14 +502,19 @@
       function renderAnimeCard(anime, options = {}) {
         const state = AF.getState();
         const wl = state.watchlist[anime.id];
-        const title = AF.getDisplayTitle(anime);
+        const titleInfo = AF.getTitleInfo(anime);
+        const title = titleInfo.display;
         const cover = AF.getCover(anime);
         const extra = tmdbExtraByAnimeId.get(anime.id) || [];
         const platforms = AF.detectPlatforms(anime, extra);
         const dubInfo = AF.getDubTrackInfo(anime, anime._recentEp || null);
         const freeAds = AF.isFreeWithAds(anime, platforms);
+        const premiereInfo = options.hidePremiere ? { type: 'none', label: '', isSeriesPremiere: false } : AF.getPremiereInfo(anime, options.episodeNum ?? anime._recentEp ?? null);
 
         const topLeftBadges = [];
+        if (premiereInfo.label) {
+          topLeftBadges.push(`<span class="badge ${premiereInfo.badgeClass}" title="${premiereInfo.isSeriesPremiere ? 'Brand-new series premiere (no prior seasons required)' : premiereInfo.label}">${AF.escapeHtml(premiereInfo.shortLabel || premiereInfo.label)}</span>`);
+        }
         if (options.airingBadge) topLeftBadges.push(options.airingBadge);
         else if (anime.format) topLeftBadges.push(`<span class="badge badge-muted">${AF.escapeHtml(anime.format)}</span>`);
         if (wl) topLeftBadges.push(`<span class="badge badge-emerald">${AF.escapeHtml(wl.status)}</span>`);
@@ -520,7 +551,7 @@
         const subTags = AF.getTopSubgenreTags(anime, 2);
 
         return `
-          <article class="anime-card" tabindex="0" data-anime-id="${anime.id}" aria-label="${AF.escapeHtml(title)}">
+          <article class="anime-card ${premiereInfo.isSeriesPremiere ? 'is-premiere' : ''}" tabindex="0" data-anime-id="${anime.id}" aria-label="${AF.escapeHtml(title)}">
             <div class="anime-card-cover-wrap">
               <img class="anime-card-cover" src="${AF.escapeHtml(cover)}" alt="${AF.escapeHtml(title)}" loading="lazy">
               <div class="anime-card-overlay-top">
@@ -531,7 +562,8 @@
               ${!options.watchlistControls ? `<button type="button" class="quick-wl-btn ${wl ? 'saved' : ''}" data-quick-wl="${anime.id}" title="${wl ? 'Saved in Watchlist (click to edit)' : 'Quick-add to Plan to Watch'}">${wl ? '✓ Saved' : '+ Save'}</button>` : ''}
             </div>
             <div class="anime-card-body">
-              <h3 class="anime-card-title" title="${AF.escapeHtml(title)}">${AF.escapeHtml(title)}</h3>
+              <h3 class="anime-card-title" title="${AF.escapeHtml(title)}${titleInfo.subtitle ? ' (' + AF.escapeHtml(titleInfo.subtitle) + ')' : ''}">${AF.escapeHtml(title)}${titleInfo.isTranslated ? ' <span title="Auto-translated from foreign title" style="font-size:11px;color:var(--cyan);">🌐</span>' : ''}</h3>
+              ${titleInfo.isTranslated && titleInfo.subtitle ? `<div class="title-orig-sub" title="Original title: ${AF.escapeHtml(titleInfo.subtitle)}">${AF.escapeHtml(titleInfo.subtitle)}</div>` : ''}
               <div class="anime-card-meta">
                 ${studioEl}
                 <span style="flex-shrink:0;">${anime.seasonYear || (anime.episodes ? (anime.episodes === 1 ? '1 ep' : anime.episodes + ' eps') : '')}</span>
@@ -687,8 +719,11 @@
 
           releasesCache = Array.from(mergedMap.values());
           renderReleasesGrid();
-          // Verify real EN voice actors via batched root Media(id) aliases (cached 24h in IndexedDB)
-          AF.verifyDubStatusBatch(releasesCache).then(() => {
+          // Verify EN voice actors & translate any foreign-language titles in background (cached in IndexedDB)
+          Promise.all([
+            AF.verifyDubStatusBatch(releasesCache),
+            AF.translateForeignTitlesBatch(releasesCache)
+          ]).then(() => {
             if (activeTab === 'releases') renderReleasesGrid();
           });
         } catch (err) {
@@ -702,9 +737,11 @@
         const meta = document.getElementById('releasesMeta');
         const nowSec = Math.floor(Date.now() / 1000);
         const jpOnly = document.getElementById('releasesJpOnly')?.checked;
+        const premieresOnly = document.getElementById('releasesPremieresOnly')?.checked;
 
         const filtered = releasesCache.filter(m => {
           if (jpOnly && m.countryOfOrigin && m.countryOfOrigin !== 'JP') return false;
+          if (premieresOnly && !AF.getPremiereInfo(m, m._recentEp).isAnyPremiere) return false;
           const extra = tmdbExtraByAnimeId.get(m.id) || [];
           const platforms = AF.detectPlatforms(m, extra);
           if (activePlatform === 'free') {
@@ -764,11 +801,13 @@
         renderReleasesGrid();
       });
       document.getElementById('releasesJpOnly').addEventListener('change', renderReleasesGrid);
+      document.getElementById('releasesPremieresOnly').addEventListener('change', renderReleasesGrid);
       document.getElementById('toggleCompactBtn').addEventListener('click', (ev) => {
         const isComp = !document.getElementById('releasesGrid').classList.contains('compact');
-        ['releasesGrid', 'watchlistGrid', 'upcomingGrid', 'archivesGrid'].forEach(id => {
+        ['releasesGrid', 'watchlistGrid', 'archivesGrid'].forEach(id => {
           document.getElementById(id)?.classList.toggle('compact', isComp);
         });
+        document.querySelectorAll('#upcomingSections .anime-grid').forEach(g => g.classList.toggle('compact', isComp));
         ev.currentTarget.classList.toggle('btn-primary', isComp);
         ev.currentTarget.textContent = isComp ? '⊞ Comfortable' : '⊞ Compact';
       });
@@ -844,6 +883,9 @@
           ].filter(s => s?.media && !s.media.isAdult);
           scheduleCache = all;
           renderScheduleGrid();
+          AF.translateForeignTitlesBatch(all.map(s => s.media)).then(n => {
+            if (n > 0 && activeTab === 'schedule') renderScheduleGrid();
+          });
         } catch (err) {
           grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Failed to load schedule: ${AF.escapeHtml(err.message)}</div>`;
         }
@@ -853,6 +895,7 @@
         const grid = document.getElementById('scheduleGrid');
         const wlOnly = document.getElementById('scheduleWatchlistOnly').checked;
         const jpOnly = document.getElementById('scheduleJpOnly').checked;
+        const premieresOnly = document.getElementById('schedulePremieresOnly')?.checked;
         const showDubs = document.getElementById('scheduleShowDubs')?.checked !== false;
         const wl = AF.getState().watchlist;
         const nowSec = Math.floor(Date.now() / 1000);
@@ -865,6 +908,8 @@
         for (const item of scheduleCache) {
           if (jpOnly && item.media.countryOfOrigin && item.media.countryOfOrigin !== 'JP') continue;
           if (wlOnly && !wl[item.media.id]) continue;
+          const premiereInfo = AF.getPremiereInfo(item.media, item.episode);
+          if (premieresOnly && !premiereInfo.isAnyPremiere) continue;
           const d = new Date(item.airingAt * 1000);
           // Explicit day-0 Sunday bucketing at index 6
           const jsDay = d.getDay();
@@ -875,7 +920,8 @@
           buckets[idx].push({
             ...item,
             _track: dubInfo.isSimuldub ? 'simuldub' : 'sub',
-            _dubInfo: dubInfo
+            _dubInfo: dubInfo,
+            _premiere: premiereInfo
           });
 
           // 2. Separate Delayed Dub entry when show has a configured episode lag (e.g. Sub Ep 8 + EN Dub Ep 6)
@@ -885,7 +931,8 @@
               ...item,
               episode: dubInfo.dubEp,
               _track: 'dub',
-              _dubInfo: dubInfo
+              _dubInfo: dubInfo,
+              _premiere: AF.getPremiereInfo(item.media, dubInfo.dubEp)
             });
           }
         }
@@ -925,11 +972,16 @@
                   const inWl = Boolean(wl[m.id]);
                   const isDubRow = s._track === 'dub';
                   const di = s._dubInfo;
+                  const prem = s._premiere || { label: '', isSeriesPremiere: false };
+                  const ti = AF.getTitleInfo(m);
                   const trackBadge = isDubRow
                     ? `<span class="badge badge-cyan">EN DUB · Ep ${s.episode}</span>`
                     : s._track === 'simuldub'
                       ? `<span class="badge badge-cyan">SUB+DUB · Ep ${s.episode}</span>`
                       : `<span class="badge badge-muted">SUB · Ep ${s.episode}</span>`;
+                  const premiereBadge = prem.label
+                    ? `<span class="badge ${prem.badgeClass}">${AF.escapeHtml(prem.label)}</span>`
+                    : '';
                   const delayedHint = (!isDubRow && showDubs && di.hasEnDub && !di.isSimuldub && !di.dubEp)
                     ? `<span class="badge badge-cyan" title="Confirmed EN Dub (staggered schedule) — click to set exact episode delay &amp; day">+ EN Dub (delayed)</span>`
                     : '';
@@ -937,12 +989,14 @@
                     ? `<span class="badge badge-purple" title="Other dubs: ${AF.escapeHtml(di.otherLangs.join(', '))}">+${di.otherLangs.length} lang${di.otherLangs.length > 1 ? 's' : ''}</span>`
                     : '';
                   return `
-                    <div class="schedule-item ${isDubRow ? 'dub-release' : ''}" data-anime-id="${m.id}" tabindex="0">
+                    <div class="schedule-item ${isDubRow ? 'dub-release' : ''} ${prem.isSeriesPremiere ? 'is-premiere' : ''}" data-anime-id="${m.id}" tabindex="0">
                       <img src="${AF.escapeHtml(AF.getCover(m))}" alt="" loading="lazy">
                       <div class="schedule-item-info">
-                        <div class="schedule-item-title">${AF.escapeHtml(AF.getDisplayTitle(m))}</div>
+                        <div class="schedule-item-title" title="${AF.escapeHtml(ti.display)}${ti.subtitle ? ' (' + AF.escapeHtml(ti.subtitle) + ')' : ''}">${AF.escapeHtml(ti.display)}${ti.isTranslated ? ' <span title="Auto-translated from foreign title" style="color:var(--cyan);">🌐</span>' : ''}</div>
+                        ${ti.isTranslated && ti.subtitle ? `<div style="font-size:10px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:2px;">${AF.escapeHtml(ti.subtitle)}</div>` : ''}
                         <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px;">${isDubRow ? `−${di.dubLag}w lag` : timeStr}</div>
                         <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                          ${premiereBadge}
                           ${trackBadge}
                           ${!isDubRow ? `<span class="badge ${aired ? 'badge-emerald' : 'badge-amber'}">${aired ? '✓ ' + rel : rel}</span>` : ''}
                           ${delayedHint}
@@ -966,6 +1020,7 @@
       }
 
       document.getElementById('scheduleShowDubs').addEventListener('change', renderScheduleGrid);
+      document.getElementById('schedulePremieresOnly').addEventListener('change', renderScheduleGrid);
       document.getElementById('scheduleWatchlistOnly').addEventListener('change', renderScheduleGrid);
       document.getElementById('scheduleJpOnly').addEventListener('change', renderScheduleGrid);
       document.getElementById('refreshScheduleBtn').addEventListener('click', () => loadSchedule(true));
@@ -1259,33 +1314,132 @@
       });
 
       // ----------------------------------------------------------------------
-      // TAB 4: RADAR (Upcoming + ANN RSS + YouTube Hunter)
+      // TAB 4: RADAR (Upcoming by Distance + ANN RSS + YouTube Hunter)
       // ----------------------------------------------------------------------
+      function renderUpcomingRadar() {
+        const sectionsEl = document.getElementById('upcomingSections');
+        const barEl = document.getElementById('upcomingHorizonBar');
+        const metaEl = document.getElementById('upcomingMeta');
+        const jpOnly = document.getElementById('upcomingJpOnly')?.checked;
+        const premieresOnly = document.getElementById('upcomingPremieresOnly')?.checked;
+        const isCompact = document.getElementById('releasesGrid')?.classList.contains('compact');
+        const now = new Date();
+
+        const filtered = upcomingCache.filter(m => {
+          if (jpOnly && m.countryOfOrigin && m.countryOfOrigin !== 'JP') return false;
+          if (premieresOnly && !AF.getPremiereInfo(m).isSeriesPremiere) return false;
+          return true;
+        });
+
+        const grouped = {};
+        AF.UPCOMING_BUCKETS.forEach(b => { grouped[b.id] = []; });
+
+        for (const m of filtered) {
+          const h = AF.classifyUpcomingHorizon(m, now);
+          grouped[h.bucket].push({ media: m, horizon: h });
+        }
+
+        // Sort each bucket chronologically by distance from release, then by popularity
+        for (const b of AF.UPCOMING_BUCKETS) {
+          grouped[b.id].sort((a, bItem) =>
+            (a.horizon.sortDays - bItem.horizon.sortDays) ||
+            ((bItem.media.popularity || 0) - (a.media.popularity || 0))
+          );
+        }
+
+        const totalNewSeries = filtered.filter(m => AF.getPremiereInfo(m).isSeriesPremiere).length;
+        if (metaEl) {
+          metaEl.textContent = `Showing ${filtered.length} upcoming releases (${totalNewSeries} brand-new Series Premieres) grouped by distance from release`;
+        }
+
+        if (barEl) {
+          barEl.innerHTML = [
+            `<button type="button" class="pill ${activeUpcomingHorizon === 'all' ? 'active' : ''}" data-horizon="all">All <span class="badge badge-muted">${filtered.length}</span></button>`,
+            ...AF.UPCOMING_BUCKETS.map(b => `
+              <button type="button" class="pill ${activeUpcomingHorizon === b.id ? 'active' : ''}" data-horizon="${b.id}" title="${AF.escapeHtml(b.desc)}">
+                ${b.icon} ${AF.escapeHtml(b.label)} <span class="badge badge-muted">${grouped[b.id].length}</span>
+              </button>
+            `)
+          ].join('');
+          barEl.querySelectorAll('[data-horizon]').forEach(btn => {
+            btn.addEventListener('click', () => {
+              activeUpcomingHorizon = btn.dataset.horizon;
+              renderUpcomingRadar();
+            });
+          });
+        }
+
+        const visibleBuckets = activeUpcomingHorizon === 'all'
+          ? AF.UPCOMING_BUCKETS
+          : AF.UPCOMING_BUCKETS.filter(b => b.id === activeUpcomingHorizon);
+
+        const byId = new Map(filtered.map(m => [m.id, m]));
+        const rendered = visibleBuckets.map(b => {
+          const list = grouped[b.id];
+          if (!list.length && activeUpcomingHorizon === 'all') return '';
+          const badgeTone = b.id === 'next_week' ? 'badge-amber' : b.id === 'next_month' ? 'badge-cyan' : b.id === 'next_quarter' ? 'badge-purple' : b.id === 'this_year' ? 'badge-emerald' : 'badge-muted';
+          return `
+            <div class="upcoming-bucket" data-bucket="${b.id}">
+              <div class="upcoming-bucket-header">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:14px;">${b.icon} ${AF.escapeHtml(b.label)}</strong>
+                  <span style="font-size:12px;color:var(--text-muted);">${AF.escapeHtml(b.desc)}</span>
+                </div>
+                <span class="badge ${badgeTone}">${list.length} ${list.length === 1 ? 'title' : 'titles'}</span>
+              </div>
+              ${list.length ? `
+                <div class="anime-grid ${isCompact ? 'compact' : ''}">
+                  ${list.map(({ media, horizon }) => renderAnimeCard(media, {
+                    airingBadge: `<span class="badge ${badgeTone}">${AF.escapeHtml(horizon.countdownLabel)}</span>`
+                  })).join('')}
+                </div>
+              ` : `<div class="empty-state" style="padding:18px;">No upcoming releases match your current filters in "${AF.escapeHtml(b.label)}".</div>`}
+            </div>
+          `;
+        }).filter(Boolean).join('');
+
+        sectionsEl.innerHTML = rendered || `<div class="empty-state">No upcoming anime matched the active filters.</div>`;
+        attachCardHandlers(sectionsEl, byId);
+      }
+
       async function loadUpcomingRadar(forceRefresh = false) {
-        const grid = document.getElementById('upcomingGrid');
-        grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;"><span class="spinner"></span> Scanning upcoming anime...</div>`;
+        const sectionsEl = document.getElementById('upcomingSections');
+        sectionsEl.innerHTML = `<div class="empty-state"><span class="spinner"></span> Scanning imminent &amp; anticipated upcoming releases...</div>`;
+        const yday = new Date(Date.now() - 86400000);
+        const startFuzzy = yday.getFullYear() * 10000 + (yday.getMonth() + 1) * 100 + yday.getDate();
+
         const query = `
-          query {
-            Page(page: 1, perPage: 20) {
+          query ($start: FuzzyDateInt) {
+            soon: Page(page: 1, perPage: 50) {
+              media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, startDate_greater: $start, sort: [START_DATE, POPULARITY_DESC]) {
+                ${AF.MEDIA_CARD_FIELDS}
+              }
+            }
+            popular: Page(page: 1, perPage: 50) {
               media(type: ANIME, isAdult: false, status: NOT_YET_RELEASED, sort: [POPULARITY_DESC]) {
                 ${AF.MEDIA_CARD_FIELDS}
-                startDate { year month day }
               }
             }
           }
         `;
         try {
-          const data = await AF.anilistQuery(query, {}, { cacheKey: forceRefresh ? null : 'radar_upcoming_v1', ttl: AF.TTL_DYNAMIC });
-          const list = data?.Page?.media || [];
-          const byId = new Map(list.map(m => [m.id, m]));
-          grid.innerHTML = list.map(m => {
-            const sd = m.startDate;
-            const dateStr = sd?.year ? [sd.year, sd.month, sd.day].filter(Boolean).join('-') : 'TBA';
-            return renderAnimeCard(m, { airingBadge: `<span class="badge badge-purple">Starts ${dateStr}</span>` });
-          }).join('');
-          attachCardHandlers(grid, byId);
+          const data = await AF.anilistQuery(query, { start: startFuzzy }, { cacheKey: forceRefresh ? null : `radar_upcoming_v2_${startFuzzy}`, ttl: AF.TTL_DYNAMIC });
+          const mergedMap = new Map();
+          for (const m of [...(data?.soon?.media || []), ...(data?.popular?.media || [])]) {
+            if (m && !m.isAdult && !mergedMap.has(m.id)) {
+              mergedMap.set(m.id, m);
+            }
+          }
+          upcomingCache = Array.from(mergedMap.values());
+          renderUpcomingRadar();
+          Promise.all([
+            AF.verifyDubStatusBatch(upcomingCache),
+            AF.translateForeignTitlesBatch(upcomingCache)
+          ]).then(() => {
+            if (activeTab === 'radar') renderUpcomingRadar();
+          });
         } catch (err) {
-          grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Upcoming fetch failed: ${AF.escapeHtml(err.message)}</div>`;
+          sectionsEl.innerHTML = `<div class="empty-state">Upcoming fetch failed: ${AF.escapeHtml(err.message)}</div>`;
         }
       }
 
@@ -1466,6 +1620,8 @@
       }
 
       document.getElementById('refreshUpcomingBtn').addEventListener('click', () => loadUpcomingRadar(true));
+      document.getElementById('upcomingJpOnly').addEventListener('change', renderUpcomingRadar);
+      document.getElementById('upcomingPremieresOnly').addEventListener('change', renderUpcomingRadar);
       document.getElementById('refreshAnnBtn').addEventListener('click', () => loadAnnNews(true));
       document.getElementById('ytSearchBtn').addEventListener('click', () => huntYouTube());
       document.getElementById('ytSearchInput').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') huntYouTube(); });
@@ -1570,10 +1726,16 @@
           if (entryOnly) list = list.filter(m => !AF.isSequelOrRecap(m));
           meta.textContent = `Archive: ${rangeLabel}${format ? ' · ' + format : ''}${entryOnly ? ' · Entry Points Only' : ''} — ${list.length} titles (includes Movies & OVAs)`;
           const byId = new Map(list.map(m => [m.id, m]));
-          grid.innerHTML = list.length
-            ? list.map(m => renderAnimeCard(m)).join('')
-            : `<div class="empty-state" style="grid-column:1/-1;">No titles found for ${rangeLabel}.</div>`;
-          attachCardHandlers(grid, byId);
+          const drawArchive = () => {
+            grid.innerHTML = list.length
+              ? list.map(m => renderAnimeCard(m)).join('')
+              : `<div class="empty-state" style="grid-column:1/-1;">No titles found for ${rangeLabel}.</div>`;
+            attachCardHandlers(grid, byId);
+          };
+          drawArchive();
+          AF.translateForeignTitlesBatch(list).then(n => {
+            if (n > 0 && activeTab === 'archives') drawArchive();
+          });
         } catch (err) {
           grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Archive error: ${AF.escapeHtml(err.message)}</div>`;
         }
@@ -1637,10 +1799,16 @@
 
           meta.textContent = `Studio: ${studio.name} — ${mainList.length} ${usedFallback ? 'all-credited' : 'main-studio'}${entryOnly ? ' entry-point' : ''} titles (up to 75 fetched in 1 batched query)`;
           const byId = new Map(mainList.map(m => [m.id, m]));
-          grid.innerHTML = mainList.length
-            ? mainList.map(m => renderAnimeCard(m)).join('')
-            : `<div class="empty-state" style="grid-column:1/-1;">No non-adult anime credits found for ${AF.escapeHtml(studio.name)}.</div>`;
-          attachCardHandlers(grid, byId);
+          const drawStudio = () => {
+            grid.innerHTML = mainList.length
+              ? mainList.map(m => renderAnimeCard(m)).join('')
+              : `<div class="empty-state" style="grid-column:1/-1;">No non-adult anime credits found for ${AF.escapeHtml(studio.name)}.</div>`;
+            attachCardHandlers(grid, byId);
+          };
+          drawStudio();
+          AF.translateForeignTitlesBatch(mainList).then(n => {
+            if (n > 0 && activeTab === 'archives') drawStudio();
+          });
         } catch (err) {
           grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Studio query failed: ${AF.escapeHtml(err.message)}</div>`;
         }

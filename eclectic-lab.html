@@ -225,15 +225,17 @@
 
       function renderLabCard(anime, badgeHtml = '') {
         const wl = AF.getState().watchlist[anime.id];
-        const title = AF.getDisplayTitle(anime);
+        const titleInfo = AF.getTitleInfo(anime);
+        const title = titleInfo.display;
+        const prem = AF.getPremiereInfo(anime);
         const leadStudio = anime.studios?.nodes?.[0]?.name || '';
         const subTags = AF.getTopSubgenreTags(anime, 2);
         return `
-          <article class="anime-card" tabindex="0" data-id="${anime.id}">
+          <article class="anime-card ${prem.isSeriesPremiere ? 'is-premiere' : ''}" tabindex="0" data-id="${anime.id}">
             <div class="anime-card-cover-wrap">
               <img class="anime-card-cover" src="${AF.escapeHtml(AF.getCover(anime))}" alt="${AF.escapeHtml(title)}" loading="lazy">
               <div class="anime-card-overlay-top">
-                <div>${badgeHtml} ${wl ? `<span class="badge badge-emerald">${AF.escapeHtml(wl.status)}</span>` : ''}</div>
+                <div style="display:flex;flex-wrap:wrap;gap:4px;">${prem.label ? `<span class="badge ${prem.badgeClass}">${AF.escapeHtml(prem.shortLabel || prem.label)}</span>` : ''}${badgeHtml} ${wl ? `<span class="badge badge-emerald">${AF.escapeHtml(wl.status)}</span>` : ''}</div>
                 ${anime.averageScore ? `<span class="badge badge-accent">★ ${anime.averageScore}%</span>` : ''}
               </div>
               <div class="anime-card-overlay-bottom">
@@ -244,12 +246,13 @@
               <button type="button" class="quick-wl-btn ${wl ? 'saved' : ''}" data-quick-wl="${anime.id}" title="${wl ? 'Saved in Watchlist (click to edit)' : 'Quick-add to Plan to Watch'}">${wl ? '✓ Saved' : '+ Save'}</button>
             </div>
             <div class="anime-card-body">
-              <h3 class="anime-card-title">${AF.escapeHtml(title)}</h3>
+              <h3 class="anime-card-title" title="${AF.escapeHtml(title)}${titleInfo.subtitle ? ' (' + AF.escapeHtml(titleInfo.subtitle) + ')' : ''}">${AF.escapeHtml(title)}${titleInfo.isTranslated ? ' <span title="Auto-translated from foreign title" style="font-size:11px;color:var(--cyan);">🌐</span>' : ''}</h3>
+              ${titleInfo.isTranslated && titleInfo.subtitle ? `<div class="title-orig-sub" title="Original title: ${AF.escapeHtml(titleInfo.subtitle)}">${AF.escapeHtml(titleInfo.subtitle)}</div>` : ''}
               <div class="anime-card-meta">
                 ${leadStudio
-                  ? `<a href="./index.html?tab=archives&amp;studio=${encodeURIComponent(leadStudio)}" onclick="event.stopPropagation();" style="color:var(--cyan);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${AF.escapeHtml(leadStudio)}</a>`
+                  ? `<a href="./index.html?tab=archives&amp;studio=${encodeURIComponent(leadStudio)}" style="color:var(--cyan);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${AF.escapeHtml(leadStudio)}</a>`
                   : `<span>${AF.escapeHtml((anime.genres || []).slice(0, 2).join(', ') || anime.format || 'Anime')}</span>`}
-                <a href="./vibe-graph.html?seed=${anime.id}" onclick="event.stopPropagation();" style="font-size:11px;flex-shrink:0;">Graph ↗</a>
+                <a href="./vibe-graph.html?seed=${anime.id}" style="font-size:11px;flex-shrink:0;">Graph ↗</a>
               </div>
               ${subTags.length ? `<div style="font-size:10.5px;color:var(--text-dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${subTags.map(t => '#' + AF.escapeHtml(t)).join(' · ')}</div>` : ''}
             </div>
@@ -263,6 +266,27 @@
           const open = () => AF.openDetailModal(byId.get(Number(card.dataset.id)) || Number(card.dataset.id));
           card.addEventListener('click', (ev) => { if (!ev.target.closest('a,button')) open(); });
           card.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); } });
+        });
+        AF.translateForeignTitlesBatch(list).then(n => {
+          if (!n) return;
+          container.querySelectorAll('.anime-card').forEach(card => {
+            const m = byId.get(Number(card.dataset.id));
+            if (!m) return;
+            const ti = AF.getTitleInfo(m);
+            if (!ti.isTranslated) return;
+            const h3 = card.querySelector('.anime-card-title');
+            if (h3) {
+              h3.title = ti.display + (ti.subtitle ? ` (${ti.subtitle})` : '');
+              h3.innerHTML = `${AF.escapeHtml(ti.display)} <span title="Auto-translated from foreign title" style="font-size:11px;color:var(--cyan);">🌐</span>`;
+              if (ti.subtitle && !card.querySelector('.title-orig-sub')) {
+                const sub = document.createElement('div');
+                sub.className = 'title-orig-sub';
+                sub.title = `Original title: ${ti.subtitle}`;
+                sub.textContent = ti.subtitle;
+                h3.insertAdjacentElement('afterend', sub);
+              }
+            }
+          });
         });
         container.querySelectorAll('[data-quick-wl]').forEach(btn => {
           btn.addEventListener('click', (ev) => {
