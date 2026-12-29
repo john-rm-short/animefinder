@@ -486,6 +486,36 @@
         return na && nb ? dot / (Math.sqrt(na) * Math.sqrt(nb)) : 0;
       }
 
+      // Lean GraphQL fragment tailored for Taste Engine mining (keeps AniList complexity well below 500)
+      const TASTE_MEDIA_FIELDS = `
+        id
+        idMal
+        countryOfOrigin
+        source
+        title { romaji english native }
+        synonyms
+        coverImage { large medium color }
+        format
+        status
+        episodes
+        duration
+        season
+        seasonYear
+        startDate { year month day }
+        averageScore
+        popularity
+        genres
+        isAdult
+        description(asHtml: false)
+        studios(isMain: true) { nodes { id name } }
+        tags { name rank isMediaSpoiler isGeneralSpoiler }
+        externalLinks { site url type }
+        relations { edges { relationType node { id } } }
+        staff(perPage: 8, sort: RELEVANCE) {
+          edges { role node { id name { full } } }
+        }
+      `;
+
       // ----------------------------------------------------------------------
       // Hydrate User Watchlist DNA + 4-Channel Deep Back-Catalog Miner
       // ----------------------------------------------------------------------
@@ -493,21 +523,21 @@
         const state = AF.getState();
         const wlIds = Object.values(state.watchlist || {})
           .sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
-          .slice(0, 45)
+          .slice(0, 40)
           .map(i => i.id)
           .filter(id => !hydratedAnimeMap.has(id));
 
         if (!wlIds.length) return;
         const query = `
           query ($ids: [Int]) {
-            Page(page: 1, perPage: 50) {
-              media(id_in: $ids, type: ANIME) { ${AF.MEDIA_CARD_FIELDS} }
+            Page(page: 1, perPage: 45) {
+              media(id_in: $ids, type: ANIME) { ${TASTE_MEDIA_FIELDS} }
             }
           }
         `;
         try {
           const data = await AF.anilistQuery(query, { ids: wlIds }, {
-            cacheKey: `taste_wl_dna_v1_${wlIds.slice().sort((a, b) => a - b).join(',')}`,
+            cacheKey: `taste_wl_dna_v2_${wlIds.slice().sort((a, b) => a - b).join(',')}`,
             ttl: AF.TTL_STABLE
           });
           for (const m of (data?.Page?.media || [])) {
@@ -544,97 +574,90 @@
 
         currentProfile = buildTasteProfile();
 
-        // Build Channel 1 (Rare Tag/Genre Pulls at Depth N) + Channel 4 (Era-Stratified Gems) in 1 batched GraphQL query
-        const topTags = currentProfile.topPulls.filter(t => t.kind === 'tag').slice(0, 4).map(t => t.rawKey);
-        const topGenres = currentProfile.topPulls.filter(t => t.kind === 'genre').slice(0, 2).map(t => t.rawKey);
+        // Query A: Channel 1 (Top Niche Tags/Genres at Depth N) + Channel 4 (Era-Stratified Gems)
+        // Kept lean (~120 complexity vs AniList's 500 max)
+        const topTags = currentProfile.topPulls.filter(t => t.kind === 'tag').slice(0, 3).map(t => t.rawKey);
+        const topGenres = currentProfile.topPulls.filter(t => t.kind === 'genre').slice(0, 1).map(t => t.rawKey);
         const pageNum = Math.max(1, mineDepth);
 
-        const parts = [];
-        const vars = {};
-        const varDefs = [];
+        const partsA = [];
+        const varsA = {};
+        const varDefsA = [];
 
         topTags.forEach((tag, i) => {
-          vars[`t${i}`] = tag;
-          varDefs.push(`$t${i}: String`);
-          parts.push(`tag_${i}: Page(page: ${pageNum}, perPage: 20) { media(type: ANIME, isAdult: false, tag: $t${i}, minimumTagRank: 50${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC, POPULARITY_DESC]) { ${AF.MEDIA_CARD_FIELDS} } }`);
+          varsA[`t${i}`] = tag;
+          varDefsA.push(`$t${i}: String`);
+          partsA.push(`tag_${i}: Page(page: ${pageNum}, perPage: 16) { media(type: ANIME, isAdult: false, tag: $t${i}, minimumTagRank: 50${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC, POPULARITY_DESC]) { ${TASTE_MEDIA_FIELDS} } }`);
         });
 
         topGenres.forEach((g, i) => {
-          vars[`g${i}`] = g;
-          varDefs.push(`$g${i}: String`);
-          parts.push(`gen_${i}: Page(page: ${pageNum}, perPage: 18) { media(type: ANIME, isAdult: false, genre: $g${i}${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${AF.MEDIA_CARD_FIELDS} } }`);
+          varsA[`g${i}`] = g;
+          varDefsA.push(`$g${i}: String`);
+          partsA.push(`gen_${i}: Page(page: ${pageNum}, perPage: 16) { media(type: ANIME, isAdult: false, genre: $g${i}${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${TASTE_MEDIA_FIELDS} } }`);
         });
 
-        // Always include era-stratified hidden gem discovery across the chosen window (ensures rich cold-start & serendipity!)
-        parts.push(`era_gem: Page(page: ${pageNum}, perPage: 25) { media(type: ANIME, isAdult: false, averageScore_greater: 70${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${AF.MEDIA_CARD_FIELDS} } }`);
-        if (eraCfg.maxYear >= 2005 && eraCfg.minYear <= 1999) {
-          parts.push(`retro_gem: Page(page: ${pageNum}, perPage: 20) { media(type: ANIME, isAdult: false, averageScore_greater: 68, startDate_greater: 19800000, startDate_lesser: 20041231${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${AF.MEDIA_CARD_FIELDS} } }`);
+        partsA.push(`era_gem: Page(page: ${pageNum}, perPage: 20) { media(type: ANIME, isAdult: false, averageScore_greater: 70${dateArgs}${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${TASTE_MEDIA_FIELDS} } }`);
+        if (eraCfg.maxYear >= 2005 && eraCfg.minYear <= 1999 && partsA.length < 5) {
+          partsA.push(`retro_gem: Page(page: ${pageNum}, perPage: 16) { media(type: ANIME, isAdult: false, averageScore_greater: 68, startDate_greater: 19800000, startDate_lesser: 20041231${popArgs}${fmtArgs}, sort: [SCORE_DESC]) { ${TASTE_MEDIA_FIELDS} } }`);
         }
 
-        // Channel 2: 1-Hop & 2-Hop Collaborative Recommendations from top rated favorites
-        const favSeeds = currentProfile.favoriteIds.slice(0, 4);
-        favSeeds.forEach((fid, i) => {
-          parts.push(`rec_${i}: Media(id: ${fid}, type: ANIME) { recommendations(page: 1, perPage: 14, sort: RATING_DESC) { nodes { mediaRecommendation { ${AF.MEDIA_CARD_FIELDS} } } } }`);
-        });
-
-        const header = varDefs.length ? `query (${varDefs.join(', ')})` : 'query';
-        const batchQuery = `${header} { ${parts.join('\n')} }`;
+        const headerA = varDefsA.length ? `query (${varDefsA.join(', ')})` : 'query';
+        const queryA = `${headerA} { ${partsA.join('\n')} }`;
 
         try {
-          const cacheKey = `taste_mine_v1_d${pageNum}_${eraCfg.minYear}_${eraCfg.maxYear}_${popCeiling}_${formatVal}_${topTags.join(',')}_${favSeeds.join(',')}`;
-          const data = await AF.anilistQuery(batchQuery, vars, { cacheKey, ttl: AF.TTL_DYNAMIC });
+          const cacheKeyA = `taste_mineA_v2_d${pageNum}_${eraCfg.minYear}_${eraCfg.maxYear}_${popCeiling}_${formatVal}_${topTags.join(',')}_${topGenres.join(',')}`;
+          const dataA = await AF.anilistQuery(queryA, varsA, { cacheKey: cacheKeyA, ttl: AF.TTL_DYNAMIC });
 
-          const hop1Ids = [];
-          for (const [k, bucket] of Object.entries(data || {})) {
+          for (const bucket of Object.values(dataA || {})) {
             if (Array.isArray(bucket?.media)) {
               for (const m of bucket.media) {
                 if (m && m.id && !m.isAdult) candidateMap.set(m.id, m);
               }
-            } else if (k.startsWith('rec_') && bucket?.recommendations?.nodes) {
-              for (const n of bucket.recommendations.nodes) {
-                const m = n?.mediaRecommendation;
-                if (m && m.id && !m.isAdult) {
-                  candidateMap.set(m.id, m);
-                  if (hop1Ids.length < 4) hop1Ids.push(m.id);
-                }
-              }
             }
           }
 
-          // Channel 2b (2-Hop Neighbors) + Channel 3 (Top Staff/Studio Deep Cuts) in a single lightweight follow-up query
+          // Render immediately once Query A lands so the user sees instant results!
+          renderAll({ showDeltas: false });
+
+          // Query B: Channel 2 (1-Hop Collaborative Recs) + Channel 3 (Top Staff & Studio Back-Catalog)
+          const favSeeds = currentProfile.favoriteIds.slice(0, 3);
           const topStaff = currentProfile.topPulls.find(t => t.kind === 'staff')?.rawKey || '';
           const topStudio = currentProfile.topPulls.find(t => t.kind === 'studio')?.rawKey || '';
-          const deepParts = [];
-          const deepVars = {};
-          const deepVarDefs = [];
+          const partsB = [];
+          const varsB = {};
+          const varDefsB = [];
 
-          hop1Ids.slice(0, 3).forEach((hid, i) => {
-            deepParts.push(`hop2_${i}: Media(id: ${hid}, type: ANIME) { recommendations(page: 1, perPage: 10, sort: RATING_DESC) { nodes { mediaRecommendation { ${AF.MEDIA_CARD_FIELDS} } } } }`);
+          favSeeds.forEach((fid, i) => {
+            partsB.push(`rec_${i}: Media(id: ${fid}, type: ANIME) { recommendations(page: 1, perPage: 12, sort: RATING_DESC) { nodes { mediaRecommendation { ${TASTE_MEDIA_FIELDS} } } } }`);
           });
           if (topStaff) {
-            deepVars.staffName = topStaff;
-            deepVarDefs.push('$staffName: String');
-            deepParts.push(`staffWorks: Staff(search: $staffName) { staffMedia(page: 1, perPage: 18, type: ANIME, sort: [SCORE_DESC]) { nodes { ${AF.MEDIA_CARD_FIELDS} } } }`);
+            varsB.staffName = topStaff;
+            varDefsB.push('$staffName: String');
+            partsB.push(`staffWorks: Staff(search: $staffName) { staffMedia(page: 1, perPage: 14, type: ANIME, sort: [SCORE_DESC]) { nodes { ${TASTE_MEDIA_FIELDS} } } }`);
           }
           if (topStudio) {
-            deepVars.studioName = topStudio;
-            deepVarDefs.push('$studioName: String');
-            deepParts.push(`studioWorks: Studio(search: $studioName) { media(page: ${pageNum}, perPage: 18, sort: [SCORE_DESC]) { nodes { ${AF.MEDIA_CARD_FIELDS} } } }`);
+            varsB.studioName = topStudio;
+            varDefsB.push('$studioName: String');
+            partsB.push(`studioWorks: Studio(search: $studioName) { media(page: ${pageNum}, perPage: 14, sort: [SCORE_DESC]) { nodes { ${TASTE_MEDIA_FIELDS} } } }`);
           }
 
-          if (deepParts.length) {
-            const dh = deepVarDefs.length ? `query (${deepVarDefs.join(', ')})` : 'query';
-            const deepData = await AF.anilistQuery(`${dh} { ${deepParts.join('\n')} }`, deepVars, {
-              cacheKey: `taste_deep_v1_d${pageNum}_${hop1Ids.join(',')}_${topStaff}_${topStudio}`,
+          const hop1Ids = [];
+          if (partsB.length) {
+            const headerB = varDefsB.length ? `query (${varDefsB.join(', ')})` : 'query';
+            const dataB = await AF.anilistQuery(`${headerB} { ${partsB.join('\n')} }`, varsB, {
+              cacheKey: `taste_mineB_v2_d${pageNum}_${favSeeds.join(',')}_${topStaff}_${topStudio}`,
               ttl: AF.TTL_DYNAMIC
             }).catch(() => null);
 
-            if (deepData) {
-              for (const [k, val] of Object.entries(deepData)) {
-                if (k.startsWith('hop2_') && val?.recommendations?.nodes) {
+            if (dataB) {
+              for (const [k, val] of Object.entries(dataB)) {
+                if (k.startsWith('rec_') && val?.recommendations?.nodes) {
                   for (const n of val.recommendations.nodes) {
                     const m = n?.mediaRecommendation;
-                    if (m && m.id && !m.isAdult) candidateMap.set(m.id, m);
+                    if (m && m.id && !m.isAdult) {
+                      candidateMap.set(m.id, m);
+                      if (hop1Ids.length < 2) hop1Ids.push(m.id);
+                    }
                   }
                 } else if (k === 'staffWorks' && val?.staffMedia?.nodes) {
                   for (const m of val.staffMedia.nodes) {
@@ -646,15 +669,38 @@
                   }
                 }
               }
+              renderAll({ showDeltas: false });
             }
           }
 
-          renderAll({ showDeltas: false });
+          // Query C (2-Hop Collaborative Deep Cuts — non-blocking background enrichment)
+          if (hop1Ids.length) {
+            const partsC = hop1Ids.map((hid, i) =>
+              `hop2_${i}: Media(id: ${hid}, type: ANIME) { recommendations(page: 1, perPage: 10, sort: RATING_DESC) { nodes { mediaRecommendation { ${TASTE_MEDIA_FIELDS} } } } }`
+            );
+            AF.anilistQuery(`query { ${partsC.join('\n')} }`, {}, {
+              cacheKey: `taste_mineC_v2_${hop1Ids.join(',')}`,
+              ttl: AF.TTL_DYNAMIC
+            }).then(dataC => {
+              let added = 0;
+              for (const val of Object.values(dataC || {})) {
+                for (const n of (val?.recommendations?.nodes || [])) {
+                  const m = n?.mediaRecommendation;
+                  if (m && m.id && !m.isAdult && !candidateMap.has(m.id)) {
+                    candidateMap.set(m.id, m);
+                    added++;
+                  }
+                }
+              }
+              if (added > 0) renderRecommendationsOnly(false);
+            }).catch(() => {});
+          }
+
           // Translate any foreign titles & verify EN dub status in background
           const poolArr = Array.from(candidateMap.values());
           Promise.all([
             AF.translateForeignTitlesBatch(poolArr),
-            AF.verifyDubStatusBatch(poolArr.slice(0, 60))
+            AF.verifyDubStatusBatch(poolArr.slice(0, 50))
           ]).then(() => renderRecommendationsOnly(false));
         } catch (err) {
           gridEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Mining failed: ${AF.escapeHtml(err.message)}</div>`;
@@ -964,7 +1010,7 @@
         const query = `
           query ($ids: [Int]) {
             Page(page: 1, perPage: 30) {
-              media(id_in: $ids, type: ANIME) { ${AF.MEDIA_CARD_FIELDS} }
+              media(id_in: $ids, type: ANIME) { ${TASTE_MEDIA_FIELDS} }
             }
           }
         `;
