@@ -826,6 +826,203 @@ button {
   border-radius: 6px;
   flex-shrink: 0;
 }
+
+/* ==========================================================================
+   Taste Engine (Old-Netflix Live Rating & Back-Catalog Discovery Workspace)
+   ========================================================================== */
+.taste-layout {
+  display: grid;
+  grid-template-columns: 325px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 980px) {
+  .taste-layout { grid-template-columns: 1fr; }
+}
+
+.dna-sidebar {
+  position: sticky;
+  top: 76px;
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+@media (max-width: 980px) {
+  .dna-sidebar { position: static; max-height: none; }
+}
+
+.dna-trait-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(9, 13, 26, 0.72);
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.dna-trait-row.is-pinned {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(16, 185, 129, 0.1);
+}
+.dna-trait-row.is-muted {
+  border-color: rgba(251, 113, 133, 0.6);
+  background: rgba(244, 63, 94, 0.1);
+}
+.dna-trait-bar-wrap {
+  width: 46px;
+  height: 6px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.15);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.dna-trait-bar {
+  height: 100%;
+  border-radius: 99px;
+}
+.dna-trait-btn {
+  padding: 1px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--border-strong);
+  background: rgba(15, 23, 42, 0.85);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.dna-trait-btn:hover { color: #fff; border-color: var(--accent); }
+.dna-trait-btn.active-pin { background: rgba(16, 185, 129, 0.25); color: var(--emerald); border-color: var(--emerald); }
+.dna-trait-btn.active-mute { background: rgba(244, 63, 94, 0.25); color: var(--rose); border-color: var(--rose); }
+
+.taste-rec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 16px;
+}
+
+.taste-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.taste-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(129, 140, 248, 0.5);
+  box-shadow: var(--shadow-md);
+}
+.taste-card.just-boosted {
+  border-color: rgba(52, 211, 153, 0.75);
+  box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.25);
+}
+.taste-card.just-dropped {
+  border-color: rgba(251, 113, 133, 0.55);
+}
+
+.taste-card-top {
+  display: flex;
+  gap: 12px;
+  padding: 12px 12px 8px;
+  cursor: pointer;
+}
+.taste-card-poster {
+  width: 78px;
+  height: 112px;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+  background: #0b1020;
+}
+
+.pred-score-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 800;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.25), rgba(56, 189, 248, 0.25));
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.55);
+}
+.delta-pill {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 99px;
+}
+.delta-pill.up { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; }
+.delta-pill.down { background: rgba(244, 63, 94, 0.22); color: #fda4af; }
+
+.why-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+.quick-rate-strip {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 8px 12px;
+  margin-top: auto;
+  border-top: 1px solid var(--border);
+  background: rgba(9, 13, 26, 0.65);
+  flex-wrap: wrap;
+}
+.rate-num-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.1s;
+}
+.rate-num-btn:hover {
+  background: var(--accent-strong);
+  border-color: var(--accent);
+  color: #fff;
+  transform: scale(1.1);
+}
+.rate-num-btn.low:hover { background: #be123c; border-color: var(--rose); }
+.rate-num-btn.high:hover { background: #059669; border-color: var(--emerald); }
+
+.calibration-card {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr);
+  gap: 16px;
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(135deg, rgba(99, 102, 241, 0.12), rgba(15, 23, 42, 0.92));
+  border: 1px solid rgba(129, 140, 248, 0.45);
+}
+@media (max-width: 600px) {
+  .calibration-card { grid-template-columns: 1fr; }
+}
+.calibration-card img {
+  width: 110px;
+  height: 156px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
 .anime-card-cover-wrap {
   position: relative;
   aspect-ratio: 3 / 4;

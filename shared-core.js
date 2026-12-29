@@ -634,6 +634,14 @@
       watchlist: {},
       tombstones: {},
       overrides: {},
+      tasteFeedback: {
+        dismissed: {},
+        tagBoosts: {},
+        genreBoosts: {},
+        studioBoosts: {},
+        eraBoosts: {},
+        updatedAt: 0
+      },
       settings: {
         tmdbKey: '',
         gistToken: '',
@@ -695,7 +703,10 @@
           averageScore: item.averageScore ?? null,
           popularity: item.popularity ?? null,
           seasonYear: item.seasonYear ?? null,
+          source: typeof item.source === 'string' ? item.source : '',
           genres: Array.isArray(item.genres) ? item.genres : [],
+          tags: Array.isArray(item.tags) ? item.tags.slice(0, 14) : [],
+          staff: Array.isArray(item.staff) ? item.staff.slice(0, 8) : [],
           status: normalizeStatus(item.status),
           rating: Number(item.rating) || 0,
           progress: Math.max(0, Number(item.progress) || 0),
@@ -737,6 +748,47 @@
         };
       }
     }
+
+    const rawTf = (raw.tasteFeedback && typeof raw.tasteFeedback === 'object') ? raw.tasteFeedback : {};
+    const cleanDismissed = {};
+    if (rawTf.dismissed && typeof rawTf.dismissed === 'object') {
+      for (const [k, d] of Object.entries(rawTf.dismissed)) {
+        if (!d || typeof d !== 'object') continue;
+        const id = Number(d.id || k);
+        if (!id) continue;
+        cleanDismissed[id] = {
+          id,
+          title: String(d.title || 'Untitled'),
+          genres: Array.isArray(d.genres) ? d.genres : [],
+          tags: Array.isArray(d.tags) ? d.tags.slice(0, 12) : [],
+          studio: typeof d.studio === 'string' ? d.studio : '',
+          staff: Array.isArray(d.staff) ? d.staff.slice(0, 6) : [],
+          format: typeof d.format === 'string' ? d.format : '',
+          source: typeof d.source === 'string' ? d.source : '',
+          seasonYear: d.seasonYear ?? null,
+          reason: d.reason === 'seen' ? 'seen' : 'pass',
+          updatedAt: Number(d.updatedAt) || Number(rawTf.updatedAt) || out.updatedAt || 0
+        };
+      }
+    }
+    const cleanBoostMap = (obj) => {
+      const m = {};
+      if (obj && typeof obj === 'object') {
+        for (const [k, v] of Object.entries(obj)) {
+          const n = Number(v);
+          if (k && Number.isFinite(n) && n !== 0) m[k] = Math.max(-3, Math.min(3, n));
+        }
+      }
+      return m;
+    };
+    out.tasteFeedback = {
+      dismissed: cleanDismissed,
+      tagBoosts: cleanBoostMap(rawTf.tagBoosts),
+      genreBoosts: cleanBoostMap(rawTf.genreBoosts),
+      studioBoosts: cleanBoostMap(rawTf.studioBoosts),
+      eraBoosts: cleanBoostMap(rawTf.eraBoosts),
+      updatedAt: Number(rawTf.updatedAt) || 0
+    };
 
     // Harmonize legacy gistConfig / gist shapes if present
     const legacyGist = raw.gistConfig || raw.gist || {};
@@ -852,7 +904,14 @@
       averageScore: anime?.averageScore ?? prev.averageScore ?? null,
       popularity: anime?.popularity ?? prev.popularity ?? null,
       seasonYear: anime?.seasonYear ?? prev.seasonYear ?? null,
+      source: anime?.source || prev.source || '',
       genres: Array.isArray(anime?.genres) && anime.genres.length ? anime.genres : (prev.genres || []),
+      tags: Array.isArray(anime?.tags) && anime.tags.length
+        ? anime.tags.filter(t => t && !t.isMediaSpoiler && !t.isGeneralSpoiler && (t.rank || 0) >= 45).slice(0, 12).map(t => ({ name: t.name, rank: t.rank || 60 }))
+        : (prev.tags || []),
+      staff: anime?.staff?.edges?.length
+        ? getKeyStaff(anime).map(s => s.name)
+        : (Array.isArray(anime?.staff) ? anime.staff : (prev.staff || [])),
       status: normalizeStatus(patch.status ?? prev.status ?? 'Plan to Watch'),
       rating: patch.rating !== undefined ? Number(patch.rating) : (prev.rating || 0),
       progress: patch.progress !== undefined ? Math.max(0, Number(patch.progress)) : (prev.progress || 0),
@@ -904,6 +963,71 @@
     if (!id) return;
     delete state.watchlist[id];
     state.tombstones[id] = Date.now(); // P1 per-record deletion tombstone
+    saveState(state, { triggerGist: true });
+  }
+
+  // Taste Engine feedback mutators (synced to localStorage + Private Gist)
+  function recordTasteDismiss(anime, reason = 'pass') {
+    const state = getState();
+    const id = Number(anime?.id);
+    if (!id) return;
+    const now = Date.now();
+    const tags = Array.isArray(anime?.tags)
+      ? anime.tags.filter(t => t && !t.isMediaSpoiler && !t.isGeneralSpoiler && (t.rank || 0) >= 45).slice(0, 12).map(t => ({ name: t.name || t, rank: t.rank || 60 }))
+      : [];
+    const staff = anime?.staff?.edges?.length
+      ? getKeyStaff(anime).map(s => s.name)
+      : (Array.isArray(anime?.staff) ? anime.staff : []);
+    state.tasteFeedback.dismissed[id] = {
+      id,
+      title: getDisplayTitle(anime),
+      genres: Array.isArray(anime?.genres) ? anime.genres : [],
+      tags,
+      studio: anime?.studios?.nodes?.[0]?.name || anime?.studio || '',
+      staff,
+      format: anime?.format || '',
+      source: anime?.source || '',
+      seasonYear: anime?.seasonYear ?? null,
+      reason: reason === 'seen' ? 'seen' : 'pass',
+      updatedAt: now
+    };
+    state.tasteFeedback.updatedAt = now;
+    saveState(state, { triggerGist: true });
+  }
+
+  function undoTasteDismiss(animeId) {
+    const state = getState();
+    const id = Number(animeId);
+    if (!id || !state.tasteFeedback?.dismissed?.[id]) return;
+    delete state.tasteFeedback.dismissed[id];
+    state.tasteFeedback.updatedAt = Date.now();
+    saveState(state, { triggerGist: true });
+  }
+
+  function setTasteFeatureBoost(kind, key, delta) {
+    const state = getState();
+    const bucketKey = kind === 'tag' ? 'tagBoosts'
+      : kind === 'genre' ? 'genreBoosts'
+      : kind === 'studio' ? 'studioBoosts'
+      : kind === 'era' ? 'eraBoosts' : null;
+    if (!bucketKey || !key) return;
+    const n = Number(delta) || 0;
+    if (n === 0) {
+      delete state.tasteFeedback[bucketKey][key];
+    } else {
+      state.tasteFeedback[bucketKey][key] = Math.max(-3, Math.min(3, n));
+    }
+    state.tasteFeedback.updatedAt = Date.now();
+    saveState(state, { triggerGist: true });
+  }
+
+  function resetTasteOverrides() {
+    const state = getState();
+    state.tasteFeedback.tagBoosts = {};
+    state.tasteFeedback.genreBoosts = {};
+    state.tasteFeedback.studioBoosts = {};
+    state.tasteFeedback.eraBoosts = {};
+    state.tasteFeedback.updatedAt = Date.now();
     saveState(state, { triggerGist: true });
   }
 
@@ -1018,6 +1142,26 @@
       }
     }
 
+    // Merge tasteFeedback (dismissed items + manual boosts)
+    const lTf = local.tasteFeedback || { dismissed: {}, tagBoosts: {}, genreBoosts: {}, studioBoosts: {}, eraBoosts: {}, updatedAt: 0 };
+    const rTf = remote.tasteFeedback || { dismissed: {}, tagBoosts: {}, genreBoosts: {}, studioBoosts: {}, eraBoosts: {}, updatedAt: 0 };
+    const mergedDismissed = { ...lTf.dismissed };
+    for (const [id, rDis] of Object.entries(rTf.dismissed || {})) {
+      const lDis = mergedDismissed[id];
+      if (!lDis || (Number(rDis.updatedAt) || 0) > (Number(lDis.updatedAt) || 0)) {
+        mergedDismissed[id] = rDis;
+      }
+    }
+    const useRemoteBoosts = (Number(rTf.updatedAt) || 0) > (Number(lTf.updatedAt) || 0);
+    local.tasteFeedback = {
+      dismissed: mergedDismissed,
+      tagBoosts: useRemoteBoosts ? { ...rTf.tagBoosts } : { ...lTf.tagBoosts },
+      genreBoosts: useRemoteBoosts ? { ...rTf.genreBoosts } : { ...lTf.genreBoosts },
+      studioBoosts: useRemoteBoosts ? { ...rTf.studioBoosts } : { ...lTf.studioBoosts },
+      eraBoosts: useRemoteBoosts ? { ...rTf.eraBoosts } : { ...lTf.eraBoosts },
+      updatedAt: Math.max(Number(lTf.updatedAt) || 0, Number(rTf.updatedAt) || 0)
+    };
+
     local.watchlist = mergedWatchlist;
     local.tombstones = mergedTombstones;
     local.overrides = mergedOverrides;
@@ -1033,7 +1177,8 @@
       updatedAt: state.updatedAt || Date.now(),
       watchlist: state.watchlist,
       tombstones: state.tombstones,
-      overrides: state.overrides
+      overrides: state.overrides,
+      tasteFeedback: state.tasteFeedback
     };
     if (includeSecrets) {
       payload.settings = state.settings;
@@ -2789,6 +2934,9 @@
           <a class="af-nav-link ${activePage === 'lab' ? 'active' : ''}" href="./eclectic-lab.html" ${activePage === 'lab' ? 'aria-current="page"' : ''}>
             Eclectic Lab
           </a>
+          <a class="af-nav-link ${activePage === 'taste' ? 'active' : ''}" href="./taste-engine.html" ${activePage === 'taste' ? 'aria-current="page"' : ''}>
+            🎯 Taste Engine
+          </a>
         </nav>
         <div class="af-nav-right">
           <a href="./index.html?tab=saved" id="af-sync-pill" class="sync-pill" data-state="${hasGist ? 'synced' : 'local'}" title="Storage &amp; Gist Sync Status">
@@ -3683,6 +3831,10 @@
     onSyncStatus,
     upsertWatchlistItem,
     removeWatchlistItem,
+    recordTasteDismiss,
+    undoTasteDismiss,
+    setTasteFeatureBoost,
+    resetTasteOverrides,
     updateOverrides,
     updateSettings,
     mergeRemotePayload,
