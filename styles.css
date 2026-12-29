@@ -669,6 +669,163 @@ button {
 .upcoming-bucket[data-bucket="next_quarter"] .upcoming-bucket-header { border-left-color: var(--purple); }
 .upcoming-bucket[data-bucket="this_year"] .upcoming-bucket-header { border-left-color: var(--emerald); }
 .upcoming-bucket[data-bucket="tbd_later"] .upcoming-bucket-header { border-left-color: var(--text-dim); }
+
+/* Spoiler Blur Notes, Episode Diary, Franchise Strip, Filler List, Watch Stats & Continue Watching */
+.spoiler-blurred {
+  filter: blur(5px);
+  transition: filter 0.18s ease;
+}
+.spoiler-blurred:hover,
+.spoiler-blurred:focus {
+  filter: none;
+}
+
+.ep-diary-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(9, 13, 26, 0.7);
+  border: 1px solid var(--border);
+}
+
+.franchise-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding: 4px 2px 8px;
+  align-items: stretch;
+}
+.franchise-node {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.franchise-node:hover {
+  border-color: var(--cyan);
+  transform: translateY(-1px);
+}
+.franchise-node.current {
+  border-color: var(--amber);
+  background: rgba(251, 191, 36, 0.08);
+  cursor: default;
+}
+.franchise-node img {
+  width: 36px;
+  height: 50px;
+  object-fit: cover;
+  border-radius: 5px;
+  flex-shrink: 0;
+}
+
+.filler-ep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 210px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.filler-ep-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: rgba(9, 13, 26, 0.55);
+  border: 1px solid var(--border);
+}
+.filler-ep-row.is-filler {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.08);
+}
+.filler-ep-row.is-recap {
+  border-color: rgba(192, 132, 252, 0.35);
+  background: rgba(192, 132, 252, 0.06);
+}
+
+.stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.stats-kpi {
+  background: rgba(9, 13, 26, 0.72);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+}
+.stats-kpi-val {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.15;
+}
+.stats-kpi-lbl {
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 3px;
+}
+.stat-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  margin-bottom: 5px;
+}
+.stat-bar-track {
+  flex: 1;
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+.stat-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, var(--accent), var(--cyan));
+}
+
+.continue-strip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 6px;
+}
+.continue-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-card);
+  border: 1px solid rgba(251, 113, 133, 0.4);
+  min-width: 265px;
+  max-width: 310px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: border-color 0.15s, transform 0.12s;
+}
+.continue-card:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.continue-card img {
+  width: 44px;
+  height: 62px;
+  object-fit: cover;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
 .anime-card-cover-wrap {
   position: relative;
   aspect-ratio: 3 / 4;

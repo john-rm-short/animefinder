@@ -57,6 +57,9 @@
             <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--amber);font-weight:600;cursor:pointer;" title="Show only Episode 1 series &amp; season premieres">
               <input type="checkbox" id="releasesPremieresOnly"> ★ Premieres only
             </label>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--emerald);font-weight:600;cursor:pointer;" title="Show only finished seasons ready to binge">
+              <input type="checkbox" id="releasesBingeOnly"> ✓ Binge-Ready
+            </label>
             <select id="lengthFilterSelect" class="select" aria-label="Filter by Format and Length">
               <option value="all">Length: All</option>
               <option value="tv">TV (20m+)</option>
@@ -100,6 +103,7 @@
             <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--text-muted);cursor:pointer;">
               <input type="checkbox" id="scheduleWatchlistOnly"> Watchlist only
             </label>
+            <button type="button" class="btn btn-sm btn-cyan" id="exportScheduleIcsBtn" title="Download visible schedule (including Delayed Dubs) as a Google/Apple/Outlook .ics calendar file">📅 Export .ics</button>
             <button type="button" class="btn btn-sm" id="refreshScheduleBtn">↻ Refresh</button>
           </div>
         </div>
@@ -117,10 +121,15 @@
             <div id="watchlistSummary" style="font-size:12px;color:var(--text-muted);margin-top:2px;">0 titles saved in shared origin storage</div>
           </div>
           <div class="meta-row">
+            <button type="button" class="btn btn-sm btn-cyan" id="toggleWatchStatsBtn" aria-expanded="false">📊 Watch Stats</button>
+            <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--emerald);font-weight:600;cursor:pointer;" title="Show only finished seasons ready to binge">
+              <input type="checkbox" id="wlBingeOnly"> ✓ Binge-Ready
+            </label>
             <a class="btn btn-sm" href="#savedSyncAnchor">↓ Sync &amp; Import</a>
             <a class="btn btn-primary btn-sm" href="./vibe-graph.html?mode=watchlist">Map Watchlist Constellation ↗</a>
             <select id="wlSortSelect" class="select" aria-label="Sort watchlist">
               <option value="updated">Sort: Recently Updated</option>
+              <option value="behind">Sort: Most Behind (Catch-Up)</option>
               <option value="rating">Sort: My Rating</option>
               <option value="score">Sort: AniList Score</option>
               <option value="title">Sort: Title (A–Z)</option>
@@ -128,6 +137,30 @@
           </div>
         </div>
         <div class="pills-row" id="wlStatusPills" aria-label="Watchlist status filters"></div>
+        <div class="pills-row" id="wlCustomTagPills" style="margin-top:8px;" hidden aria-label="Custom collection tag filters"></div>
+      </div>
+
+      <!-- Expandable Personal Watch Statistics Dashboard -->
+      <div class="panel" id="watchStatsPanel" style="margin-bottom:16px;" hidden>
+        <div class="panel-header" style="margin-bottom:10px;">
+          <div>
+            <h3 class="panel-title">📊 Personal Watch Statistics</h3>
+            <div style="font-size:12px;color:var(--text-muted);">Computed locally from your Watchlist progress, ratings, genres &amp; studios</div>
+          </div>
+        </div>
+        <div id="watchStatsContent"></div>
+      </div>
+
+      <!-- Continue Watching / Catch-Up Queue -->
+      <div class="panel" id="continueWatchingPanel" style="margin-bottom:16px;" hidden>
+        <div class="panel-header" style="margin-bottom:10px;">
+          <div>
+            <h3 class="panel-title">⚡ Continue Watching — Ready to Catch Up</h3>
+            <div id="continueWatchingMeta" style="font-size:12px;color:var(--text-muted);">Aired episodes waiting for you</div>
+          </div>
+          <button type="button" class="btn btn-xs btn-cyan" id="exportWlCalendarBtn" title="Switch to Schedule filtered to your Watchlist and export .ics">📅 Export Watchlist .ics</button>
+        </div>
+        <div id="continueWatchingStrip" class="continue-strip"></div>
       </div>
 
       <div id="watchlistGrid" class="anime-grid" style="margin-bottom:24px;"></div>
@@ -369,9 +402,13 @@
       let releasesCache = [];
       let tmdbExtraByAnimeId = new Map();
       let scheduleCache = [];
+      let lastRenderedScheduleEntries = [];
       let upcomingCache = [];
       let activeUpcomingHorizon = 'all';
       let wlFilterStatus = 'All';
+      let wlFilterTag = 'All';
+      let wlLiveStatusMap = new Map();
+      let wlLiveFetchedSig = '';
       let archiveMode = 'year';
       let loadedTabs = new Set();
 
@@ -510,6 +547,9 @@
         const dubInfo = AF.getDubTrackInfo(anime, anime._recentEp || null);
         const freeAds = AF.isFreeWithAds(anime, platforms);
         const premiereInfo = options.hidePremiere ? { type: 'none', label: '', isSeriesPremiere: false } : AF.getPremiereInfo(anime, options.episodeNum ?? anime._recentEp ?? null);
+        const liveMeta = wlLiveStatusMap.get(anime.id) || null;
+        const runtimeInfo = AF.getRuntimeInfo({ ...anime, ...(liveMeta || {}) }, wl?.progress || 0);
+        const catchUp = wl ? AF.getCatchUpInfo(anime, wl, liveMeta) : null;
 
         const topLeftBadges = [];
         if (premiereInfo.label) {
@@ -518,6 +558,11 @@
         if (options.airingBadge) topLeftBadges.push(options.airingBadge);
         else if (anime.format) topLeftBadges.push(`<span class="badge badge-muted">${AF.escapeHtml(anime.format)}</span>`);
         if (wl) topLeftBadges.push(`<span class="badge badge-emerald">${AF.escapeHtml(wl.status)}</span>`);
+        if (catchUp && catchUp.behindSub > 0 && wl?.status !== 'Completed' && wl?.status !== 'Dropped') {
+          topLeftBadges.push(`<span class="badge badge-rose" title="You are behind the latest aired episode (Ep ${catchUp.latestSubEp})">⚡ ${AF.escapeHtml(catchUp.label)}</span>`);
+        } else if (catchUp && catchUp.caughtUp && wl?.status === 'Watching') {
+          topLeftBadges.push(`<span class="badge badge-cyan" title="Caught up with latest aired episode">✓ Caught up</span>`);
+        }
 
         const topRight = anime.averageScore
           ? `<span class="badge badge-accent">★ ${anime.averageScore}%</span>`
@@ -540,6 +585,9 @@
         }
         if (anime.source === 'ORIGINAL') {
           bottomBadges.push(`<span class="badge badge-amber" title="Anime Original production">★ Original</span>`);
+        }
+        if (runtimeInfo.isBingeReady && !options.hideBinge) {
+          bottomBadges.push(`<span class="badge badge-emerald" title="Completed season — ready to binge (${runtimeInfo.totalLabel})">✓ Binge${runtimeInfo.totalLabel ? ' · ' + AF.escapeHtml(runtimeInfo.totalLabel) : ''}</span>`);
         }
         if (freeAds) bottomBadges.push(`<span class="badge badge-amber">Free w/ Ads</span>`);
         if (options.extraBadge) bottomBadges.push(options.extraBadge);
@@ -738,10 +786,12 @@
         const nowSec = Math.floor(Date.now() / 1000);
         const jpOnly = document.getElementById('releasesJpOnly')?.checked;
         const premieresOnly = document.getElementById('releasesPremieresOnly')?.checked;
+        const bingeOnly = document.getElementById('releasesBingeOnly')?.checked;
 
         const filtered = releasesCache.filter(m => {
           if (jpOnly && m.countryOfOrigin && m.countryOfOrigin !== 'JP') return false;
           if (premieresOnly && !AF.getPremiereInfo(m, m._recentEp).isAnyPremiere) return false;
+          if (bingeOnly && !AF.getRuntimeInfo(m).isBingeReady) return false;
           const extra = tmdbExtraByAnimeId.get(m.id) || [];
           const platforms = AF.detectPlatforms(m, extra);
           if (activePlatform === 'free') {
@@ -802,6 +852,7 @@
       });
       document.getElementById('releasesJpOnly').addEventListener('change', renderReleasesGrid);
       document.getElementById('releasesPremieresOnly').addEventListener('change', renderReleasesGrid);
+      document.getElementById('releasesBingeOnly').addEventListener('change', renderReleasesGrid);
       document.getElementById('toggleCompactBtn').addEventListener('click', (ev) => {
         const isComp = !document.getElementById('releasesGrid').classList.contains('compact');
         ['releasesGrid', 'watchlistGrid', 'archivesGrid'].forEach(id => {
@@ -936,6 +987,7 @@
             });
           }
         }
+        lastRenderedScheduleEntries = buckets.flat();
 
         const mediaById = new Map(scheduleCache.map(s => [s.media.id, s.media]));
         const shortDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -1024,6 +1076,22 @@
       document.getElementById('scheduleWatchlistOnly').addEventListener('change', renderScheduleGrid);
       document.getElementById('scheduleJpOnly').addEventListener('change', renderScheduleGrid);
       document.getElementById('refreshScheduleBtn').addEventListener('click', () => loadSchedule(true));
+      document.getElementById('exportScheduleIcsBtn').addEventListener('click', () => {
+        if (!lastRenderedScheduleEntries.length) {
+          return AF.toast('No schedule episodes to export — adjust filters or refresh first.', 'warn');
+        }
+        const wlOnly = document.getElementById('scheduleWatchlistOnly').checked;
+        const ics = AF.generateScheduleIcs(
+          lastRenderedScheduleEntries,
+          wlOnly ? 'AnimeFinder Watchlist Schedule' : 'AnimeFinder Weekly Schedule'
+        );
+        AF.downloadTextFile(
+          wlOnly ? 'animefinder-watchlist-schedule.ics' : 'animefinder-weekly-schedule.ics',
+          ics,
+          'text/calendar;charset=utf-8'
+        );
+        AF.toast(`Exported ${lastRenderedScheduleEntries.length} calendar events (.ics)!`, 'success');
+      });
 
       // ----------------------------------------------------------------------
       // TAB 3: SAVED WATCHLIST & SYNC
@@ -1036,18 +1104,146 @@
         }
       }
 
+      function renderWatchStatsDashboard(state) {
+        const host = document.getElementById('watchStatsContent');
+        if (!host) return;
+        const stats = AF.computeWatchStats(state.watchlist, wlLiveStatusMap);
+        if (!stats.totalTitles) {
+          host.innerHTML = `<div class="empty-state" style="padding:16px;">Add shows to your Watchlist to unlock personal watch statistics.</div>`;
+          return;
+        }
+        const maxGenre = stats.topGenres[0]?.[1] || 1;
+        const maxStudio = stats.topStudios[0]?.[1] || 1;
+        const maxScoreBucket = Math.max(1, ...Object.values(stats.scoreDist));
+        host.innerHTML = `
+          <div class="stats-kpi-grid">
+            <div class="stats-kpi"><div class="stats-kpi-val">${stats.totalEpisodes}</div><div class="stats-kpi-lbl">Episodes Logged</div></div>
+            <div class="stats-kpi"><div class="stats-kpi-val">${stats.totalHours}h</div><div class="stats-kpi-lbl">Watch Time (~${stats.totalDays} days)</div></div>
+            <div class="stats-kpi"><div class="stats-kpi-val">${stats.meanRating === '—' ? '—' : '★ ' + stats.meanRating}</div><div class="stats-kpi-lbl">Mean Score (${stats.ratedCount} rated)</div></div>
+            <div class="stats-kpi"><div class="stats-kpi-val">${stats.completionRate}%</div><div class="stats-kpi-lbl">Completion Rate (${stats.completedCount}/${stats.totalTitles})</div></div>
+            <div class="stats-kpi"><div class="stats-kpi-val">${stats.dubCount} / ${stats.subCount}</div><div class="stats-kpi-lbl">EN Dub vs. Sub Titles</div></div>
+          </div>
+          <div class="grid-2" style="gap:14px;">
+            <div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Top Genres</div>
+              ${stats.topGenres.length ? stats.topGenres.map(([g, c]) => `
+                <div class="stat-bar-row">
+                  <span style="width:105px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${AF.escapeHtml(g)}</span>
+                  <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${Math.round((c / maxGenre) * 100)}%;"></div></div>
+                  <span style="width:26px;text-align:right;color:var(--text-dim);">${c}</span>
+                </div>
+              `).join('') : '<div style="font-size:12px;color:var(--text-dim);">No genre data yet</div>'}
+            </div>
+            <div>
+              <div style="font-size:11.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px;">Top Studios &amp; Score Spread</div>
+              ${stats.topStudios.length ? stats.topStudios.map(([s, c]) => `
+                <div class="stat-bar-row">
+                  <a href="./index.html?tab=archives&amp;studio=${encodeURIComponent(s)}" style="width:120px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--cyan);">${AF.escapeHtml(s)}</a>
+                  <div class="stat-bar-track"><div class="stat-bar-fill" style="width:${Math.round((c / maxStudio) * 100)}%;background:linear-gradient(90deg,var(--cyan),var(--emerald));"></div></div>
+                  <span style="width:26px;text-align:right;color:var(--text-dim);">${c}</span>
+                </div>
+              `).join('') : '<div style="font-size:12px;color:var(--text-dim);">Open titles or refresh live status to populate studios</div>'}
+              <div style="display:flex;align-items:flex-end;gap:4px;height:44px;margin-top:10px;padding-top:6px;border-top:1px solid var(--border);" title="Personal Rating Distribution (1–10)">
+                ${[1,2,3,4,5,6,7,8,9,10].map(sc => {
+                  const cnt = stats.scoreDist[sc] || 0;
+                  const pct = cnt ? Math.max(18, Math.round((cnt / maxScoreBucket) * 100)) : 6;
+                  return `<div style="flex:1;display:flex;flex-direction:column;align-items:center;gap:2px;" title="${sc}/10: ${cnt} shows"><div style="width:100%;height:${pct}%;min-height:3px;border-radius:3px 3px 0 0;background:${cnt ? 'var(--amber)' : 'rgba(148,163,184,0.15)'};"></div><span style="font-size:9.5px;color:var(--text-dim);">${sc}</span></div>`;
+                }).join('')}
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderContinueWatchingQueue(items) {
+        const panel = document.getElementById('continueWatchingPanel');
+        const strip = document.getElementById('continueWatchingStrip');
+        const meta = document.getElementById('continueWatchingMeta');
+        if (!panel || !strip) return;
+
+        const queue = items
+          .filter(it => AF.normalizeStatus(it.status) === 'Watching' || AF.normalizeStatus(it.status) === 'On Hold')
+          .map(it => {
+            const live = wlLiveStatusMap.get(it.id) || null;
+            const cu = AF.getCatchUpInfo(it, it, live);
+            const rt = AF.getRuntimeInfo({ ...it, ...(live || {}) }, it.progress || 0);
+            return { it, cu, rt };
+          })
+          .filter(x => x.cu.behindSub > 0 || (x.cu.behindDub !== null && x.cu.behindDub > 0))
+          .sort((a, b) => b.cu.behindSub - a.cu.behindSub);
+
+        if (!queue.length) {
+          panel.hidden = true;
+          return;
+        }
+        panel.hidden = false;
+        const totalBehindEps = queue.reduce((acc, q) => acc + q.cu.behindSub, 0);
+        if (meta) {
+          meta.textContent = `${queue.length} active ${queue.length === 1 ? 'show has' : 'shows have'} ${totalBehindEps} unwatched aired episode${totalBehindEps === 1 ? '' : 's'} ready to watch`;
+        }
+        strip.innerHTML = queue.map(({ it, cu, rt }) => `
+          <div class="continue-card" data-cw-id="${it.id}" tabindex="0">
+            <img src="${AF.escapeHtml(AF.getCover(it))}" alt="" loading="lazy">
+            <div style="flex:1;min-width:0;">
+              <div style="font-size:12.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${AF.escapeHtml(AF.getDisplayTitle(it))}</div>
+              <div style="font-size:11px;color:var(--text-muted);margin:2px 0 5px;">
+                Ep ${cu.progress} / ${cu.latestSubEp} aired ${rt.remainingLabel ? '· ' + AF.escapeHtml(rt.remainingLabel) : ''}
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <span class="badge badge-rose">⚡ ${AF.escapeHtml(cu.label)}</span>
+                ${cu.dubLabel ? `<span class="badge badge-cyan">${AF.escapeHtml(cu.dubLabel)}</span>` : ''}
+                <button type="button" class="btn btn-xs btn-emerald cw-inc-btn" data-id="${it.id}" style="margin-left:auto;">+1 Ep</button>
+              </div>
+            </div>
+          </div>
+        `).join('');
+
+        const byId = new Map(queue.map(q => [q.it.id, q.it]));
+        strip.querySelectorAll('.continue-card').forEach(card => {
+          card.addEventListener('click', (ev) => {
+            if (ev.target.closest('button')) return;
+            AF.openDetailModal(byId.get(Number(card.dataset.cwId)) || Number(card.dataset.cwId));
+          });
+        });
+        strip.querySelectorAll('.cw-inc-btn').forEach(btn => {
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const it = byId.get(Number(btn.dataset.id));
+            if (!it) return;
+            AF.upsertWatchlistItem(it, { progress: (it.progress || 0) + 1 });
+            AF.toast(`${AF.getDisplayTitle(it)}: Ep ${(it.progress || 0) + 1}`, 'success', 1800);
+          });
+        });
+      }
+
       function renderSavedTab() {
         const state = AF.getState();
         const items = Object.values(state.watchlist || {});
         const counts = { All: items.length };
         AF.WATCHLIST_STATUSES.forEach(st => { counts[st] = 0; });
+        const customTagCounts = new Map();
         items.forEach(it => {
           const st = AF.normalizeStatus(it.status);
           counts[st] = (counts[st] || 0) + 1;
+          (it.customTags || []).forEach(t => customTagCounts.set(t, (customTagCounts.get(t) || 0) + 1));
         });
 
+        // Hydrate live airing status (latest aired ep, finished status, studio, duration) for Behind/Catch-Up & Stats
+        const activeIds = items.map(i => i.id).sort((a, b) => a - b);
+        const sig = activeIds.join(',');
+        if (activeIds.length && sig !== wlLiveFetchedSig) {
+          wlLiveFetchedSig = sig;
+          AF.fetchWatchlistLiveStatus(activeIds).then(map => {
+            if (map.size) {
+              wlLiveStatusMap = map;
+              if (activeTab === 'saved') renderSavedTab();
+            }
+          });
+        }
+
+        const statsSummary = AF.computeWatchStats(state.watchlist, wlLiveStatusMap);
         document.getElementById('watchlistSummary').textContent =
-          `${items.length} titles saved · Watching: ${counts['Watching']} · Completed: ${counts['Completed']} · On Hold: ${counts['On Hold']} · Plan: ${counts['Plan to Watch']}`;
+          `${items.length} titles saved · ${statsSummary.totalEpisodes} eps (~${statsSummary.totalHours}h) · Watching: ${counts['Watching']} · Completed: ${counts['Completed']} · On Hold: ${counts['On Hold']} · Plan: ${counts['Plan to Watch']}`;
 
         const pillsEl = document.getElementById('wlStatusPills');
         pillsEl.innerHTML = ['All', ...AF.WATCHLIST_STATUSES].map(st => `
@@ -1062,13 +1258,55 @@
           });
         });
 
+        // Custom Tags / Collections filter bar
+        const tagPillsEl = document.getElementById('wlCustomTagPills');
+        if (tagPillsEl) {
+          if (customTagCounts.size > 0) {
+            tagPillsEl.hidden = false;
+            if (wlFilterTag !== 'All' && !customTagCounts.has(wlFilterTag)) wlFilterTag = 'All';
+            const sortedTags = Array.from(customTagCounts.entries()).sort((a, b) => b[1] - a[1]);
+            tagPillsEl.innerHTML = [
+              `<span style="font-size:11px;color:var(--text-dim);font-weight:700;">LISTS:</span>`,
+              `<button type="button" class="pill ${wlFilterTag === 'All' ? 'active' : ''}" data-ctag="All">All Lists</button>`,
+              ...sortedTags.map(([t, c]) => `<button type="button" class="pill ${wlFilterTag === t ? 'active' : ''}" data-ctag="${AF.escapeHtml(t)}">#${AF.escapeHtml(t)} <span class="badge badge-muted">${c}</span></button>`)
+            ].join('');
+            tagPillsEl.querySelectorAll('[data-ctag]').forEach(btn => {
+              btn.addEventListener('click', () => {
+                wlFilterTag = btn.dataset.ctag;
+                renderSavedTab();
+              });
+            });
+          } else {
+            wlFilterTag = 'All';
+            tagPillsEl.hidden = true;
+          }
+        }
+
+        // Update Watch Stats (if open) & Continue Watching queue
+        if (!document.getElementById('watchStatsPanel')?.hidden) {
+          renderWatchStatsDashboard(state);
+        }
+        renderContinueWatchingQueue(items);
+
         // Filter & sort
         const sortBy = document.getElementById('wlSortSelect').value;
-        let filtered = wlFilterStatus === 'All'
-          ? items
-          : items.filter(it => AF.normalizeStatus(it.status) === wlFilterStatus);
+        const bingeOnly = document.getElementById('wlBingeOnly')?.checked;
+        let filtered = items.filter(it => {
+          if (wlFilterStatus !== 'All' && AF.normalizeStatus(it.status) !== wlFilterStatus) return false;
+          if (wlFilterTag !== 'All' && !(it.customTags || []).includes(wlFilterTag)) return false;
+          if (bingeOnly) {
+            const live = wlLiveStatusMap.get(it.id) || null;
+            if (!AF.getRuntimeInfo({ ...it, ...(live || {}) }).isBingeReady) return false;
+          }
+          return true;
+        });
 
         filtered.sort((a, b) => {
+          if (sortBy === 'behind') {
+            const ba = AF.getCatchUpInfo(a, a, wlLiveStatusMap.get(a.id)).behindSub;
+            const bb = AF.getCatchUpInfo(b, b, wlLiveStatusMap.get(b.id)).behindSub;
+            return bb - ba || (b.updatedAt || 0) - (a.updatedAt || 0);
+          }
           if (sortBy === 'rating') return (b.rating || 0) - (a.rating || 0);
           if (sortBy === 'score') return (b.averageScore || 0) - (a.averageScore || 0);
           if (sortBy === 'title') return (a.title || '').localeCompare(b.title || '');
@@ -1077,22 +1315,29 @@
 
         const grid = document.getElementById('watchlistGrid');
         if (!filtered.length) {
-          grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No titles in "${AF.escapeHtml(wlFilterStatus)}". Click any anime card or import your AniList username below to populate your Watchlist.</div>`;
+          grid.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">No titles matched your Watchlist filters. Click any anime card or import your AniList username below to populate your Watchlist.</div>`;
         } else {
           const byId = new Map(filtered.map(it => [it.id, it]));
           grid.innerHTML = filtered.map(it => {
-            const epText = `${it.progress || 0}${it.episodes ? ' / ' + it.episodes : ''} eps`;
+            const live = wlLiveStatusMap.get(it.id) || null;
+            const rt = AF.getRuntimeInfo({ ...it, ...(live || {}) }, it.progress || 0);
+            const epLogCount = Object.keys(it.episodeNotes || {}).length;
+            const epText = `${it.progress || 0}${it.episodes ? ' / ' + it.episodes : ''} eps${rt.remainingLabel && AF.normalizeStatus(it.status) !== 'Completed' ? ' · ' + rt.remainingLabel : ''}`;
             const extraBadge = it.rating ? `<span class="badge badge-amber">My ★ ${it.rating}/10</span>` : '';
+            const customTagHtml = (it.customTags || []).length
+              ? `<div style="display:flex;flex-wrap:wrap;gap:3px;margin-top:2px;">${it.customTags.slice(0, 3).map(t => `<span class="badge badge-purple" style="font-size:9.5px;padding:1px 5px;">#${AF.escapeHtml(t)}</span>`).join('')}${epLogCount ? `<span class="badge badge-muted" style="font-size:9.5px;padding:1px 5px;">📝 ${epLogCount}</span>` : ''}</div>`
+              : (epLogCount ? `<div style="margin-top:2px;"><span class="badge badge-muted" style="font-size:9.5px;padding:1px 5px;">📝 ${epLogCount} ep log${epLogCount === 1 ? '' : 's'}</span></div>` : '');
             const controls = `
+              ${customTagHtml}
               <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:auto;padding-top:6px;">
-                <span style="font-size:11.5px;color:var(--text-muted);">${epText}</span>
-                <div style="display:flex;gap:4px;">
+                <span style="font-size:11px;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${AF.escapeHtml(epText)}">${AF.escapeHtml(epText)}</span>
+                <div style="display:flex;gap:4px;flex-shrink:0;">
                   <button type="button" class="btn btn-xs btn-emerald wl-inc-btn" data-id="${it.id}">+1 Ep</button>
                   <a class="btn btn-xs btn-cyan" href="./vibe-graph.html?seed=${it.id}">Graph</a>
                 </div>
               </div>
             `;
-            return renderAnimeCard(it, { extraBadge, watchlistControls: controls });
+            return renderAnimeCard({ ...it, ...(live ? { statusAir: live.status, duration: live.duration || it.duration, episodes: live.episodes || it.episodes } : {}) }, { extraBadge, watchlistControls: controls });
           }).join('');
           attachCardHandlers(grid, byId);
           grid.querySelectorAll('.wl-inc-btn').forEach(btn => {
@@ -1101,7 +1346,7 @@
               const it = byId.get(Number(btn.dataset.id));
               if (!it) return;
               AF.upsertWatchlistItem(it, { progress: (it.progress || 0) + 1 });
-              AF.toast(`${it.title}: Ep ${(it.progress || 0) + 1}`, 'success', 1800);
+              AF.toast(`${AF.getDisplayTitle(it)}: Ep ${(it.progress || 0) + 1}`, 'success', 1800);
             });
           });
         }
@@ -1151,6 +1396,26 @@
       }
 
       document.getElementById('wlSortSelect').addEventListener('change', renderSavedTab);
+      document.getElementById('wlBingeOnly').addEventListener('change', renderSavedTab);
+      document.getElementById('toggleWatchStatsBtn').addEventListener('click', (ev) => {
+        const panel = document.getElementById('watchStatsPanel');
+        const nextOpen = panel.hidden;
+        panel.hidden = !nextOpen;
+        ev.currentTarget.setAttribute('aria-expanded', String(nextOpen));
+        ev.currentTarget.classList.toggle('btn-primary', nextOpen);
+        if (nextOpen) renderWatchStatsDashboard(AF.getState());
+      });
+      document.getElementById('exportWlCalendarBtn').addEventListener('click', async () => {
+        document.getElementById('scheduleWatchlistOnly').checked = true;
+        if (!scheduleCache.length) await loadSchedule();
+        else renderScheduleGrid();
+        if (!lastRenderedScheduleEntries.length) {
+          return AF.toast('None of your Watchlist shows are airing this week.', 'info');
+        }
+        const ics = AF.generateScheduleIcs(lastRenderedScheduleEntries, 'AnimeFinder Watchlist Schedule');
+        AF.downloadTextFile('animefinder-watchlist-schedule.ics', ics, 'text/calendar;charset=utf-8');
+        AF.toast(`Exported ${lastRenderedScheduleEntries.length} Watchlist calendar events (.ics)!`, 'success');
+      });
 
       document.getElementById('connectGistWizardBtn').addEventListener('click', async () => {
         const btn = document.getElementById('connectGistWizardBtn');

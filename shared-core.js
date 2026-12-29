@@ -26,6 +26,7 @@
   ];
 
   const DUB_OPTIONS = ['', 'EN Dub', 'Staggered Dub', 'Simuldub', 'Sub Only'];
+  const PRESET_CUSTOM_TAGS = ['3-Ep Test', 'Watch w/ Partner', 'Comfort Rewatch', 'Background Show', 'Peak Fiction', 'Drop Check'];
 
   // Centralized 11-platform registry resolving Crunchyroll/HIDIVE bias
   // licensedByValues covers exact AniList ExternalLink/licensedBy strings
@@ -668,12 +669,29 @@
         if (!item || typeof item !== 'object') continue;
         const id = Number(item.id || k);
         if (!id) continue;
+        const rawEpNotes = (item.episodeNotes && typeof item.episodeNotes === 'object') ? item.episodeNotes : {};
+        const cleanEpNotes = {};
+        for (const [epKey, en] of Object.entries(rawEpNotes)) {
+          const epNum = Number(epKey);
+          if (!epNum || !en || typeof en !== 'object') continue;
+          const noteStr = typeof en.note === 'string' ? en.note.trim() : '';
+          const ratingNum = Math.max(0, Math.min(10, Number(en.rating) || 0));
+          if (!noteStr && !ratingNum) continue;
+          cleanEpNotes[epNum] = { rating: ratingNum, note: noteStr, updatedAt: Number(en.updatedAt) || out.updatedAt || 0 };
+        }
+        const cleanCustomTags = Array.isArray(item.customTags)
+          ? Array.from(new Set(item.customTags.map(t => String(t || '').trim()).filter(Boolean)))
+          : [];
         out.watchlist[id] = {
           id,
           title: item.title || 'Untitled',
           cover: safeUrl(item.cover || '', ''),
           format: item.format || '',
           episodes: item.episodes ?? null,
+          duration: item.duration ?? null,
+          studio: typeof item.studio === 'string' ? item.studio : '',
+          statusAir: typeof item.statusAir === 'string' ? item.statusAir : '',
+          latestAiredEp: item.latestAiredEp != null ? Number(item.latestAiredEp) : null,
           averageScore: item.averageScore ?? null,
           popularity: item.popularity ?? null,
           seasonYear: item.seasonYear ?? null,
@@ -682,6 +700,9 @@
           rating: Number(item.rating) || 0,
           progress: Math.max(0, Number(item.progress) || 0),
           notes: typeof item.notes === 'string' ? item.notes : '',
+          spoilerBlurNotes: Boolean(item.spoilerBlurNotes),
+          customTags: cleanCustomTags,
+          episodeNotes: cleanEpNotes,
           dubOverride: item.dubOverride || '',
           dubLag: (item.dubLag === '' || item.dubLag == null) ? null : Math.max(0, Number(item.dubLag)),
           dubDay: item.dubDay !== undefined && item.dubDay !== null ? String(item.dubDay) : '',
@@ -704,6 +725,9 @@
           rating: ovr.rating !== undefined ? (Number(ovr.rating) || 0) : undefined,
           progress: ovr.progress !== undefined ? Math.max(0, Number(ovr.progress) || 0) : undefined,
           notes: typeof ovr.notes === 'string' ? ovr.notes : undefined,
+          spoilerBlurNotes: ovr.spoilerBlurNotes !== undefined ? Boolean(ovr.spoilerBlurNotes) : undefined,
+          customTags: Array.isArray(ovr.customTags) ? Array.from(new Set(ovr.customTags.map(t => String(t || '').trim()).filter(Boolean))) : undefined,
+          episodeNotes: (ovr.episodeNotes && typeof ovr.episodeNotes === 'object') ? ovr.episodeNotes : undefined,
           dubOverride: ovr.dubOverride || '',
           dubLag: (ovr.dubLag === '' || ovr.dubLag == null) ? null : Math.max(0, Number(ovr.dubLag)),
           dubDay: ovr.dubDay !== undefined && ovr.dubDay !== null ? String(ovr.dubDay) : '',
@@ -809,12 +833,22 @@
     const prev = state.watchlist[id] || {};
     const prevOvr = state.overrides[id] || {};
     const now = Date.now();
+    const detectedLatest = anime?._recentEp
+      ?? (anime?.nextAiringEpisode?.episode ? Math.max(0, anime.nextAiringEpisode.episode - 1) : null)
+      ?? (anime?.status === 'FINISHED' && anime?.episodes ? anime.episodes : null);
+    const detectedStudio = anime?.studios?.nodes?.[0]?.name || anime?.studio || prev.studio || '';
     const nextItem = {
       id,
       title: getDisplayTitle(anime) || prev.title || 'Untitled',
       cover: getCover(anime) || prev.cover || '',
       format: anime?.format || prev.format || '',
       episodes: anime?.episodes ?? prev.episodes ?? null,
+      duration: anime?.duration ?? prev.duration ?? null,
+      studio: detectedStudio,
+      statusAir: (typeof anime?.status === 'string' && ['RELEASING', 'FINISHED', 'NOT_YET_RELEASED', 'CANCELLED', 'HIATUS'].includes(anime.status))
+        ? anime.status
+        : (anime?.statusAir || prev.statusAir || ''),
+      latestAiredEp: patch.latestAiredEp !== undefined ? patch.latestAiredEp : (detectedLatest ?? prev.latestAiredEp ?? null),
       averageScore: anime?.averageScore ?? prev.averageScore ?? null,
       popularity: anime?.popularity ?? prev.popularity ?? null,
       seasonYear: anime?.seasonYear ?? prev.seasonYear ?? null,
@@ -823,6 +857,11 @@
       rating: patch.rating !== undefined ? Number(patch.rating) : (prev.rating || 0),
       progress: patch.progress !== undefined ? Math.max(0, Number(patch.progress)) : (prev.progress || 0),
       notes: patch.notes !== undefined ? String(patch.notes) : (prev.notes || ''),
+      spoilerBlurNotes: patch.spoilerBlurNotes !== undefined ? Boolean(patch.spoilerBlurNotes) : Boolean(prev.spoilerBlurNotes ?? prevOvr.spoilerBlurNotes),
+      customTags: patch.customTags !== undefined
+        ? Array.from(new Set((patch.customTags || []).map(t => String(t || '').trim()).filter(Boolean)))
+        : (prev.customTags ?? prevOvr.customTags ?? []),
+      episodeNotes: patch.episodeNotes !== undefined ? patch.episodeNotes : (prev.episodeNotes ?? prevOvr.episodeNotes ?? {}),
       dubOverride: patch.dubOverride !== undefined ? patch.dubOverride : (prev.dubOverride ?? prevOvr.dubOverride ?? ''),
       dubLag: patch.dubLag !== undefined
         ? ((patch.dubLag === '' || patch.dubLag == null) ? null : Math.max(0, Number(patch.dubLag)))
@@ -844,6 +883,9 @@
       rating: nextItem.rating,
       progress: nextItem.progress,
       notes: nextItem.notes,
+      spoilerBlurNotes: nextItem.spoilerBlurNotes,
+      customTags: nextItem.customTags,
+      episodeNotes: nextItem.episodeNotes,
       dubOverride: nextItem.dubOverride,
       dubLag: nextItem.dubLag,
       dubDay: nextItem.dubDay,
@@ -877,6 +919,11 @@
       rating: patch.rating !== undefined ? (Number(patch.rating) || 0) : (prev.rating ?? prevWl.rating),
       progress: patch.progress !== undefined ? Math.max(0, Number(patch.progress) || 0) : (prev.progress ?? prevWl.progress),
       notes: patch.notes !== undefined ? String(patch.notes) : (prev.notes ?? prevWl.notes),
+      spoilerBlurNotes: patch.spoilerBlurNotes !== undefined ? Boolean(patch.spoilerBlurNotes) : Boolean(prev.spoilerBlurNotes ?? prevWl.spoilerBlurNotes),
+      customTags: patch.customTags !== undefined
+        ? Array.from(new Set((patch.customTags || []).map(t => String(t || '').trim()).filter(Boolean)))
+        : (prev.customTags ?? prevWl.customTags ?? []),
+      episodeNotes: patch.episodeNotes !== undefined ? patch.episodeNotes : (prev.episodeNotes ?? prevWl.episodeNotes ?? {}),
       dubOverride: patch.dubOverride !== undefined ? patch.dubOverride : (prev.dubOverride || ''),
       dubLag: patch.dubLag !== undefined
         ? ((patch.dubLag === '' || patch.dubLag == null) ? null : Math.max(0, Number(patch.dubLag)))
@@ -894,6 +941,9 @@
         rating: next.rating ?? state.watchlist[id].rating,
         progress: next.progress ?? state.watchlist[id].progress,
         notes: next.notes ?? state.watchlist[id].notes,
+        spoilerBlurNotes: next.spoilerBlurNotes,
+        customTags: next.customTags,
+        episodeNotes: next.episodeNotes,
         dubOverride: next.dubOverride,
         dubLag: next.dubLag,
         dubDay: next.dubDay,
@@ -1745,6 +1795,331 @@
     return { bucket: 'tbd_later', dateLabel, countdownLabel: dateLabel, sortDays: daysUntil, precision };
   }
 
+  // --------------------------------------------------------------------------
+  // Watcher QoL Helpers: Runtime/Binge, Behind/Catch-Up, Stats, Franchise, Filler, .ics
+  // --------------------------------------------------------------------------
+  function formatDurationMinutes(mins) {
+    const m = Math.max(0, Math.round(Number(mins) || 0));
+    if (m <= 0) return '0m';
+    if (m < 60) return `${m}m`;
+    const hrs = Math.floor(m / 60);
+    const remM = m % 60;
+    if (hrs < 48) return remM ? `${hrs}h ${remM}m` : `${hrs}h`;
+    const days = (m / 1440).toFixed(1);
+    return `${days}d (${hrs}h)`;
+  }
+
+  function getRuntimeInfo(anime, progress = 0) {
+    if (!anime) return { epCount: 0, epDuration: 24, isEstimated: true, totalMinutes: 0, watchedMinutes: 0, remainingMinutes: 0, totalLabel: '', remainingLabel: '', isBingeReady: false, isDubBingeReady: false };
+    const format = anime.format || 'TV';
+    const defaultDur = format === 'MOVIE' ? 105 : format === 'TV_SHORT' ? 6 : 24;
+    const epDuration = Number(anime.duration) > 0 ? Number(anime.duration) : defaultDur;
+    const isEstimated = !(Number(anime.duration) > 0);
+    const epCount = Number(anime.episodes) > 0 ? Number(anime.episodes) : (format === 'MOVIE' ? 1 : 0);
+    const prog = Math.max(0, Number(progress) || 0);
+    const totalMinutes = epCount ? epCount * epDuration : 0;
+    const watchedMinutes = prog * epDuration;
+    const remainingEps = epCount ? Math.max(0, epCount - prog) : 0;
+    const remainingMinutes = remainingEps * epDuration;
+    const airStatus = anime.statusAir || (['RELEASING', 'FINISHED', 'NOT_YET_RELEASED'].includes(anime.status) ? anime.status : '');
+    const isBingeReady = airStatus === 'FINISHED' && epCount > 0;
+    const dub = classifyDub(anime);
+    const isDubBingeReady = isBingeReady && dub !== 'Sub / No EN VA' && dub !== 'Sub Only';
+
+    return {
+      epCount,
+      epDuration,
+      isEstimated,
+      totalMinutes,
+      watchedMinutes,
+      remainingMinutes,
+      totalLabel: totalMinutes ? `${isEstimated ? '~' : ''}${formatDurationMinutes(totalMinutes)}` : '',
+      remainingLabel: remainingMinutes ? `${isEstimated ? '~' : ''}${formatDurationMinutes(remainingMinutes)} left` : '',
+      isBingeReady,
+      isDubBingeReady
+    };
+  }
+
+  function getCatchUpInfo(anime, wlItem = null, liveMeta = null) {
+    const id = Number(anime?.id || wlItem?.id);
+    const state = getState();
+    const wl = wlItem || (id ? state.watchlist[id] : null);
+    const ovr = id ? (state.overrides[id] || wl || {}) : {};
+    const progress = Math.max(0, Number(wl?.progress) || 0);
+    const src = liveMeta || anime || {};
+
+    let latestSubEp = null;
+    if (typeof src._recentEp === 'number' && src._recentEp > 0) {
+      latestSubEp = src._recentEp;
+    } else if (src.nextAiringEpisode?.episode > 1) {
+      latestSubEp = src.nextAiringEpisode.episode - 1;
+    } else if ((src.status === 'FINISHED' || src.statusAir === 'FINISHED') && Number(src.episodes) > 0) {
+      latestSubEp = Number(src.episodes);
+    } else if (typeof wl?.latestAiredEp === 'number' && wl.latestAiredEp > 0) {
+      latestSubEp = wl.latestAiredEp;
+    }
+
+    const dubLag = (typeof ovr.dubLag === 'number' && !Number.isNaN(ovr.dubLag)) ? ovr.dubLag : null;
+    const latestDubEp = (latestSubEp && dubLag !== null) ? Math.max(0, latestSubEp - dubLag) : null;
+    const behindSub = latestSubEp !== null ? Math.max(0, latestSubEp - progress) : 0;
+    const behindDub = latestDubEp !== null ? Math.max(0, latestDubEp - progress) : null;
+    const caughtUp = latestSubEp !== null && progress >= latestSubEp && latestSubEp > 0;
+
+    return {
+      progress,
+      latestSubEp,
+      latestDubEp,
+      behindSub,
+      behindDub,
+      caughtUp,
+      label: behindSub > 0 ? `${behindSub} ep${behindSub === 1 ? '' : 's'} behind` : (caughtUp ? 'Caught up ✓' : ''),
+      dubLabel: (behindDub !== null && behindDub > 0) ? `${behindDub} dub ep${behindDub === 1 ? '' : 's'} behind` : ''
+    };
+  }
+
+  function computeWatchStats(watchlistObj, liveMap = null) {
+    const items = Object.values(watchlistObj || {});
+    let totalEpisodes = 0;
+    let totalMinutes = 0;
+    let ratedCount = 0;
+    let ratingSum = 0;
+    let completedCount = 0;
+    let watchingCount = 0;
+    let dubCount = 0;
+    let subCount = 0;
+    const genreCounts = new Map();
+    const studioCounts = new Map();
+    const scoreDist = { 1:0, 2:0, 3:0, 4:0, 5:0, 6:0, 7:0, 8:0, 9:0, 10:0 };
+
+    for (const it of items) {
+      const live = liveMap?.get?.(it.id) || null;
+      const st = normalizeStatus(it.status);
+      if (st === 'Completed') completedCount++;
+      if (st === 'Watching') watchingCount++;
+      const epsWatched = st === 'Completed' && it.episodes && !it.progress ? Number(it.episodes) : (Number(it.progress) || 0);
+      totalEpisodes += epsWatched;
+      const dur = Number(live?.duration || it.duration) || (it.format === 'MOVIE' ? 105 : it.format === 'TV_SHORT' ? 6 : 24);
+      totalMinutes += epsWatched * dur;
+
+      const r = Math.round(Number(it.rating) || 0);
+      if (r >= 1 && r <= 10) {
+        ratedCount++;
+        ratingSum += r;
+        scoreDist[r] = (scoreDist[r] || 0) + 1;
+      }
+
+      const dubCls = classifyDub(it);
+      if (dubCls === 'Sub / No EN VA' || dubCls === 'Sub Only') subCount++;
+      else dubCount++;
+
+      for (const g of (it.genres || [])) {
+        genreCounts.set(g, (genreCounts.get(g) || 0) + 1);
+      }
+      const studio = live?.studios?.nodes?.[0]?.name || it.studio || '';
+      if (studio) studioCounts.set(studio, (studioCounts.get(studio) || 0) + 1);
+    }
+
+    const totalTitles = items.length;
+    const topGenres = Array.from(genreCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
+    const topStudios = Array.from(studioCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 5);
+
+    return {
+      totalTitles,
+      totalEpisodes,
+      totalMinutes,
+      totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+      totalDays: Math.round((totalMinutes / 1440) * 10) / 10,
+      meanRating: ratedCount ? (ratingSum / ratedCount).toFixed(1) : '—',
+      ratedCount,
+      completedCount,
+      watchingCount,
+      completionRate: totalTitles ? Math.round((completedCount / totalTitles) * 100) : 0,
+      dubCount,
+      subCount,
+      topGenres,
+      topStudios,
+      scoreDist
+    };
+  }
+
+  async function fetchWatchlistLiveStatus(ids) {
+    const cleanIds = Array.from(new Set((ids || []).map(Number).filter(Boolean))).slice(0, 50);
+    if (!cleanIds.length) return new Map();
+    const cacheKey = `wl_live_v1_${cleanIds.slice().sort((a, b) => a - b).join(',')}`;
+    const query = `
+      query ($ids: [Int]) {
+        Page(page: 1, perPage: 50) {
+          media(id_in: $ids, type: ANIME) {
+            id
+            status
+            episodes
+            duration
+            format
+            nextAiringEpisode { episode airingAt }
+            studios(isMain: true) { nodes { name } }
+          }
+        }
+      }
+    `;
+    try {
+      const data = await anilistQuery(query, { ids: cleanIds }, { cacheKey, ttl: TTL_DYNAMIC });
+      const map = new Map();
+      for (const m of (data?.Page?.media || [])) {
+        if (m && m.id) map.set(m.id, m);
+      }
+      return map;
+    } catch {
+      return new Map();
+    }
+  }
+
+  async function fetchFranchiseRelations(animeId) {
+    const id = Number(animeId);
+    if (!id) return [];
+    const cacheKey = `franchise_rel_v1_${id}`;
+    const cached = await cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const query = `
+      query ($id: Int) {
+        Media(id: $id, type: ANIME) {
+          id
+          relations {
+            edges {
+              relationType
+              node {
+                id
+                type
+                isAdult
+                format
+                status
+                episodes
+                seasonYear
+                title { english romaji native }
+                synonyms
+                coverImage { medium }
+              }
+            }
+          }
+        }
+      }
+    `;
+    try {
+      const data = await anilistQuery(query, { id }, { cacheKey: null });
+      const ALLOWED = new Set(['PREQUEL', 'PARENT', 'SEQUEL', 'SIDE_STORY', 'SPIN_OFF', 'ALTERNATIVE', 'SUMMARY']);
+      const ORDER = { PREQUEL: 1, PARENT: 2, SEQUEL: 4, SIDE_STORY: 5, SPIN_OFF: 6, ALTERNATIVE: 7, SUMMARY: 8 };
+      const edges = (data?.Media?.relations?.edges || [])
+        .filter(e => e?.node && e.node.type === 'ANIME' && !e.node.isAdult && ALLOWED.has(e.relationType))
+        .map(e => ({
+          relationType: e.relationType,
+          order: ORDER[e.relationType] || 9,
+          anime: e.node
+        }))
+        .sort((a, b) => (a.order - b.order) || ((a.anime.seasonYear || 9999) - (b.anime.seasonYear || 9999)));
+
+      if (edges.length) await cacheSet(cacheKey, edges, TTL_STABLE);
+      return edges;
+    } catch {
+      return [];
+    }
+  }
+
+  async function fetchJikanEpisodes(malId, page = 1) {
+    const id = Number(malId);
+    if (!id) return null;
+    const cacheKey = `jikan_eps_v1_${id}_p${page}`;
+    const cached = await cacheGet(cacheKey);
+    if (cached) return cached;
+
+    const json = await fetchJsonSafe(`https://api.jikan.moe/v4/anime/${id}/episodes?page=${page}`, 7500);
+    if (!json || !Array.isArray(json.data)) return null;
+    const episodes = json.data.map(ep => ({
+      number: Number(ep.mal_id),
+      title: ep.title || ep.title_romanji || `Episode ${ep.mal_id}`,
+      filler: Boolean(ep.filler),
+      recap: Boolean(ep.recap),
+      aired: ep.aired ? String(ep.aired).slice(0, 10) : ''
+    }));
+    const fillerNumbers = episodes.filter(e => e.filler).map(e => e.number);
+    const recapNumbers = episodes.filter(e => e.recap).map(e => e.number);
+    const result = {
+      page,
+      episodes,
+      hasNextPage: Boolean(json.pagination?.has_next_page),
+      fillerCount: fillerNumbers.length,
+      recapCount: recapNumbers.length,
+      canonCount: episodes.length - fillerNumbers.length - recapNumbers.length,
+      fillerNumbers,
+      recapNumbers
+    };
+    await cacheSet(cacheKey, result, TTL_STABLE);
+    return result;
+  }
+
+  function formatIcsUtc(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return date.getUTCFullYear()
+      + pad(date.getUTCMonth() + 1)
+      + pad(date.getUTCDate()) + 'T'
+      + pad(date.getUTCHours())
+      + pad(date.getUTCMinutes())
+      + pad(date.getUTCSeconds()) + 'Z';
+  }
+
+  function escapeIcsText(str) {
+    return String(str || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+  }
+
+  function generateScheduleIcs(entries, calName = 'AnimeFinder Schedule') {
+    const nowStamp = formatIcsUtc(new Date());
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//AnimeFinder Web Suite//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      `X-WR-CALNAME:${escapeIcsText(calName)}`
+    ];
+
+    for (const s of (entries || [])) {
+      const m = s.media;
+      if (!m || !s.airingAt) continue;
+      const start = new Date(s.airingAt * 1000);
+      const durMin = Number(m.duration) > 0 ? Number(m.duration) : 24;
+      const end = new Date(start.getTime() + durMin * 60000);
+      const title = getDisplayTitle(m);
+      const trackTag = s._track === 'dub' ? '[EN DUB]' : s._track === 'simuldub' ? '[SUB+DUB]' : '[SUB]';
+      const premTag = s._premiere?.isSeriesPremiere ? ' ★ Series Premiere' : s._premiere?.type === 'season_premiere' ? ' 🎬 Season Premiere' : '';
+      const plats = detectPlatforms(m).map(p => p.name).join(', ');
+      const desc = `Episode ${s.episode}${plats ? ' — Watch on: ' + plats : ''}\\nAniList: https://anilist.co/anime/${m.id}`;
+      lines.push(
+        'BEGIN:VEVENT',
+        `UID:animefinder-${m.id}-${s._track || 'sub'}-ep${s.episode}-${s.airingAt}@animefinder`,
+        `DTSTAMP:${nowStamp}`,
+        `DTSTART:${formatIcsUtc(start)}`,
+        `DTEND:${formatIcsUtc(end)}`,
+        `SUMMARY:${escapeIcsText(`${trackTag} ${title} — Ep ${s.episode}${premTag}`)}`,
+        `DESCRIPTION:${escapeIcsText(desc)}`,
+        `URL:https://anilist.co/anime/${m.id}`,
+        'END:VEVENT'
+      );
+    }
+
+    lines.push('END:VCALENDAR');
+    return lines.join('\r\n');
+  }
+
+  function downloadTextFile(filename, content, mime = 'text/plain;charset=utf-8') {
+    const blob = new Blob([content], { type: mime });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   async function anilistQuery(query, variables = {}, { cacheKey = null, ttl = TTL_DYNAMIC } = {}) {
     if (cacheKey) {
       const cached = await cacheGet(cacheKey);
@@ -2555,9 +2930,14 @@
     const curRating = Number(wl?.rating ?? ovr?.rating ?? 0);
     const curProgress = Number(wl?.progress ?? ovr?.progress ?? 0);
     const curNotes = wl?.notes ?? ovr?.notes ?? '';
+    const curBlurNotes = Boolean(wl?.spoilerBlurNotes ?? ovr?.spoilerBlurNotes);
+    const curCustomTags = Array.isArray(wl?.customTags) ? [...wl.customTags] : (Array.isArray(ovr?.customTags) ? [...ovr.customTags] : []);
+    const curEpNotes = { ...(ovr?.episodeNotes || {}), ...(wl?.episodeNotes || {}) };
     const titleInfo = getTitleInfo(anime);
     const title = titleInfo.display;
     const premiereInfo = getPremiereInfo(anime);
+    const runtimeInfo = getRuntimeInfo(anime, curProgress);
+    const catchUpInfo = getCatchUpInfo(anime, wl);
     const cover = getCover(anime);
     const studioNodes = anime.studios?.nodes || [];
     const studiosHtml = studioNodes.length
@@ -2604,6 +2984,9 @@
             ${sourceLabel ? `<span class="badge ${anime.source === 'ORIGINAL' ? 'badge-amber' : 'badge-purple'}">${anime.source === 'ORIGINAL' ? '★ Anime Original' : escapeHtml(sourceLabel)}</span>` : ''}
             ${anime.seasonYear ? `<span class="badge badge-muted">${escapeHtml(anime.season || '')} ${anime.seasonYear}</span>` : ''}
             ${anime.episodes ? `<span class="badge badge-muted">${anime.episodes === 1 ? '1 ep' : anime.episodes + ' eps'}${anime.duration ? ' · ' + anime.duration + 'm' : ''}</span>` : ''}
+            ${runtimeInfo.isBingeReady ? `<span class="badge badge-emerald" title="Season complete — ready to binge (${runtimeInfo.totalLabel})">✓ Binge-Ready (${escapeHtml(runtimeInfo.totalLabel)})</span>` : (runtimeInfo.totalLabel ? `<span class="badge badge-muted" title="Estimated total runtime">⏱ ${escapeHtml(runtimeInfo.totalLabel)}</span>` : '')}
+            ${runtimeInfo.remainingLabel && curProgress > 0 ? `<span class="badge badge-amber" id="af-modal-rem-badge">${escapeHtml(runtimeInfo.remainingLabel)}</span>` : ''}
+            ${catchUpInfo.behindSub > 0 ? `<span class="badge badge-rose" title="Behind latest aired Japanese episode (Ep ${catchUpInfo.latestSubEp})">⚡ ${escapeHtml(catchUpInfo.label)}</span>` : (catchUpInfo.caughtUp ? `<span class="badge badge-emerald">✓ Caught up</span>` : '')}
             <span class="badge badge-cyan" id="af-modal-dub-badge" title="Verified from AniList English voice actors or user override">${escapeHtml(dubLabel)}</span>
             ${freeAds ? `<span class="badge badge-amber">Free w/ Ads</span>` : ''}
             <span class="badge badge-muted">Pop: ${formatCompactNumber(anime.popularity)}</span>
@@ -2693,9 +3076,36 @@
           Set <strong>Dub Episode Delay</strong> (e.g. <code>2</code> for a 2-week Crunchyroll delay, <code>4</code> for HIDIVE, or <code>0</code> for same-day Simuldub) to display both <strong>Sub Ep N</strong> and <strong>EN Dub Ep (N − lag)</strong> as separate tracks in Releases &amp; the 7-Day Schedule.
         </div>
         <div class="form-field" style="margin-top:10px;">
-          <label for="af-wl-notes">Personal Notes</label>
-          <textarea id="af-wl-notes" class="textarea" placeholder="Thoughts, arc reminders, why you added it...">${escapeHtml(curNotes)}</textarea>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <label for="af-wl-notes" style="margin:0;">Personal Notes</label>
+            <button type="button" class="btn btn-xs ${curBlurNotes ? 'btn-primary' : ''}" id="af-toggle-blur-notes" title="Blur personal notes to hide spoilers (hover or click to peek)">${curBlurNotes ? '👁️ Unblur Notes' : '🙈 Blur Spoilers'}</button>
+          </div>
+          <textarea id="af-wl-notes" class="textarea ${curBlurNotes ? 'spoiler-blurred' : ''}" placeholder="Thoughts, arc reminders, why you added it...">${escapeHtml(curNotes)}</textarea>
         </div>
+
+        <div class="form-field" style="margin-top:10px;">
+          <label>Custom Lists &amp; Personal Tags (3-Ep Rule, Watch w/ Partner, etc.)</label>
+          <div class="pills-row" id="af-custom-tags-pills" style="margin-bottom:6px;"></div>
+          <div style="display:flex;gap:6px;max-width:380px;">
+            <input id="af-custom-tag-input" type="text" class="input input-full" style="padding:5px 9px;font-size:12px;" placeholder="Add custom collection tag (press Enter)...">
+            <button type="button" class="btn btn-xs btn-cyan" id="af-add-custom-tag-btn">+ Add Tag</button>
+          </div>
+        </div>
+
+        <div class="form-field" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+          <label>Episode Diary &amp; Mini-Ratings</label>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+            <input id="af-ep-diary-num" type="number" min="1" max="${anime.episodes || 9999}" class="input" style="width:74px;padding:5px 8px;font-size:12px;" value="${Math.max(1, curProgress || 1)}" aria-label="Episode number" title="Episode number">
+            <select id="af-ep-diary-rating" class="select" style="padding:5px 8px;font-size:12px;" aria-label="Episode rating">
+              <option value="0">No ★</option>
+              ${[10,9,8,7,6,5,4,3,2,1].map(r => `<option value="${r}">★ ${r}/10</option>`).join('')}
+            </select>
+            <input id="af-ep-diary-note" type="text" class="input" style="flex:1;min-width:160px;padding:5px 9px;font-size:12px;" placeholder="Episode reaction (e.g. 'Insane sakuga in ep 4')...">
+            <button type="button" class="btn btn-xs btn-emerald" id="af-ep-diary-add">+ Log Ep</button>
+          </div>
+          <div id="af-ep-diary-list" style="display:flex;flex-direction:column;gap:5px;max-height:150px;overflow-y:auto;"></div>
+        </div>
+
         <div class="form-field" style="margin-top:10px;">
           <label>Custom Streaming Platform Overrides (for sparsely indexed services like OceanVeil)</label>
           <div class="pills-row" id="af-custom-platforms">
@@ -2708,11 +3118,23 @@
         </div>
       </div>
 
+      <div class="detail-section" id="af-franchise-section">
+        <h4>Franchise &amp; Chronological Watch Order</h4>
+        <div id="af-franchise-area" style="font-size:12.5px;color:var(--text-muted);">
+          <span class="spinner"></span> Mapping prequels, sequels, movies &amp; spin-offs...
+        </div>
+      </div>
+
       <div class="detail-section">
-        <h4>Streaming &amp; Multi-Source Metadata (Jikan · Kitsu · TVMaze · Wikipedia · TMDB US)</h4>
+        <h4>Streaming, Filler Guide &amp; Multi-Source Metadata (Jikan · Kitsu · TVMaze · Wikipedia · TMDB US)</h4>
         <div id="af-multisrc-area" style="font-size:13px;color:var(--text-muted);">
           <span class="spinner"></span> Querying Jikan v4, Kitsu, TVMaze, Wikipedia${state.settings.tmdbKey ? ' &amp; TMDB US' : ''}...
         </div>
+        ${anime.idMal ? `
+          <div id="af-filler-slot" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);">
+            <button type="button" class="btn btn-xs btn-cyan" id="af-load-filler-btn">📋 Load Episode &amp; Filler/Canon Guide (Jikan v4)</button>
+          </div>
+        ` : ''}
       </div>
     `;
 
@@ -2751,9 +3173,12 @@
       });
     }
 
-    // Wire custom platform pills & instant auto-save across all personal tracking fields
+    // Wire custom platform pills, custom tags, episode diary, spoiler blur & instant auto-save
     const customSet = new Set(ovr.customPlatforms || []);
     let customFree = Boolean(ovr.customFreeWithAds);
+    let spoilerBlurNotes = curBlurNotes;
+    const customTagSet = new Set(curCustomTags);
+    const episodeNotesMap = { ...curEpNotes };
     let modalAutoSaveTimer = null;
     let pendingAutoSaveMode = null; // 'watchlist' | 'overrides'
 
@@ -2771,6 +3196,9 @@
       rating: Number(bodyEl.querySelector('#af-wl-rating')?.value) || 0,
       progress: Math.max(0, Number(bodyEl.querySelector('#af-wl-progress')?.value) || 0),
       notes: bodyEl.querySelector('#af-wl-notes')?.value ?? '',
+      spoilerBlurNotes,
+      customTags: Array.from(customTagSet),
+      episodeNotes: { ...episodeNotesMap },
       ...readDubScheduleInputs(),
       customPlatforms: Array.from(customSet),
       customFreeWithAds: customFree
@@ -2893,6 +3321,101 @@
       notesInput.addEventListener('input', () => scheduleModalAutoSave('watchlist', false));
       notesInput.addEventListener('blur', () => { if (modalAutoSaveTimer) persistModalChangesNow('watchlist'); });
     }
+    const blurToggleBtn = bodyEl.querySelector('#af-toggle-blur-notes');
+    if (blurToggleBtn && notesInput) {
+      blurToggleBtn.addEventListener('click', () => {
+        spoilerBlurNotes = !spoilerBlurNotes;
+        notesInput.classList.toggle('spoiler-blurred', spoilerBlurNotes);
+        blurToggleBtn.classList.toggle('btn-primary', spoilerBlurNotes);
+        blurToggleBtn.textContent = spoilerBlurNotes ? '👁️ Unblur Notes' : '🙈 Blur Spoilers';
+        scheduleModalAutoSave('watchlist', true);
+      });
+    }
+
+    // Custom Tags & Collections wiring
+    const renderModalCustomTags = () => {
+      const host = bodyEl.querySelector('#af-custom-tags-pills');
+      if (!host) return;
+      const allTags = Array.from(new Set([...PRESET_CUSTOM_TAGS, ...customTagSet]));
+      host.innerHTML = allTags.map(t => {
+        const act = customTagSet.has(t);
+        return `<button type="button" class="pill ${act ? 'active' : ''}" data-ctag="${escapeHtml(t)}">${act ? '✓ ' : '+ '}${escapeHtml(t)}</button>`;
+      }).join('');
+      host.querySelectorAll('[data-ctag]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const tag = btn.dataset.ctag;
+          if (customTagSet.has(tag)) customTagSet.delete(tag);
+          else customTagSet.add(tag);
+          renderModalCustomTags();
+          scheduleModalAutoSave('watchlist', true);
+        });
+      });
+    };
+    renderModalCustomTags();
+
+    const addCustomTagFromInput = () => {
+      const inp = bodyEl.querySelector('#af-custom-tag-input');
+      const val = inp?.value.trim();
+      if (!val) return;
+      customTagSet.add(val);
+      inp.value = '';
+      renderModalCustomTags();
+      scheduleModalAutoSave('watchlist', true);
+    };
+    bodyEl.querySelector('#af-add-custom-tag-btn')?.addEventListener('click', addCustomTagFromInput);
+    bodyEl.querySelector('#af-custom-tag-input')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); addCustomTagFromInput(); }
+    });
+
+    // Episode Diary wiring
+    const renderModalEpisodeDiary = () => {
+      const host = bodyEl.querySelector('#af-ep-diary-list');
+      if (!host) return;
+      const entries = Object.entries(episodeNotesMap)
+        .map(([k, v]) => ({ ep: Number(k), ...v }))
+        .filter(e => e.ep > 0)
+        .sort((a, b) => b.ep - a.ep);
+      if (!entries.length) {
+        host.innerHTML = `<div style="font-size:11.5px;color:var(--text-dim);">No episode reactions logged yet. Rate or jot a note for any episode above.</div>`;
+        return;
+      }
+      host.innerHTML = entries.map(e => `
+        <div class="ep-diary-row">
+          <span class="badge badge-accent">Ep ${e.ep}</span>
+          ${e.rating ? `<span class="badge badge-amber">★ ${e.rating}/10</span>` : ''}
+          <span style="flex:1;font-size:12px;color:#cbd5e1;min-width:0;">${escapeHtml(e.note || '(Rated)')}</span>
+          <button type="button" class="btn btn-xs" data-del-ep="${e.ep}" title="Delete episode log" style="padding:2px 6px;">✕</button>
+        </div>
+      `).join('');
+      host.querySelectorAll('[data-del-ep]').forEach(btn => {
+        btn.addEventListener('click', () => {
+          delete episodeNotesMap[Number(btn.dataset.delEp)];
+          renderModalEpisodeDiary();
+          scheduleModalAutoSave('watchlist', true);
+        });
+      });
+    };
+    renderModalEpisodeDiary();
+
+    const addEpisodeDiaryEntry = () => {
+      const numEl = bodyEl.querySelector('#af-ep-diary-num');
+      const ratEl = bodyEl.querySelector('#af-ep-diary-rating');
+      const noteEl = bodyEl.querySelector('#af-ep-diary-note');
+      const ep = Math.max(1, Number(numEl?.value) || 1);
+      const rating = Number(ratEl?.value) || 0;
+      const note = (noteEl?.value || '').trim();
+      if (!rating && !note) return toast('Enter an episode rating or reaction note first.', 'warn');
+      episodeNotesMap[ep] = { rating, note, updatedAt: Date.now() };
+      if (noteEl) noteEl.value = '';
+      if (ratEl) ratEl.value = '0';
+      if (numEl) numEl.value = String(ep + 1);
+      renderModalEpisodeDiary();
+      scheduleModalAutoSave('watchlist', true);
+    };
+    bodyEl.querySelector('#af-ep-diary-add')?.addEventListener('click', addEpisodeDiaryEntry);
+    bodyEl.querySelector('#af-ep-diary-note')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); addEpisodeDiaryEntry(); }
+    });
     if (lagInput) {
       const syncDubClassificationFromLag = (immediate) => {
         const raw = lagInput.value.trim();
@@ -2936,6 +3459,109 @@
         closeDetailModal();
       });
     }
+
+    // Load Franchise Timeline, Multi-Source metadata & optional Filler Guide in parallel
+    const loadFillerGuide = async (page = 1) => {
+      const slot = bodyEl.querySelector('#af-filler-slot');
+      if (!slot || !anime.idMal) return;
+      slot.innerHTML = `<div style="font-size:12px;color:var(--text-muted);"><span class="spinner"></span> Fetching Jikan v4 episode &amp; filler flags (page ${page})...</div>`;
+      const epData = await fetchJikanEpisodes(anime.idMal, page);
+      if (!activeModalAnime || activeModalAnime.id !== anime.id) return;
+      if (!epData || !epData.episodes.length) {
+        slot.innerHTML = `<div style="font-size:12px;color:var(--text-dim);">No episode-level filler metadata indexed on MAL/Jikan for this title yet.</div>`;
+        return;
+      }
+      const skipList = epData.fillerNumbers.length
+        ? `<span class="badge badge-amber" title="Non-canon filler episodes on this page">Skip Filler: Ep ${epData.fillerNumbers.slice(0, 14).join(', ')}${epData.fillerNumbers.length > 14 ? '…' : ''}</span>`
+        : `<span class="badge badge-emerald">✓ 0 Filler on Page ${page} (All Canon)</span>`;
+      slot.innerHTML = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div class="meta-row" style="gap:6px;">
+            <strong style="font-size:12px;color:var(--text);">Episode &amp; Filler Guide (Page ${page}):</strong>
+            <span class="badge badge-muted">${epData.canonCount} Canon</span>
+            ${epData.fillerCount ? `<span class="badge badge-amber">${epData.fillerCount} Filler</span>` : ''}
+            ${epData.recapCount ? `<span class="badge badge-purple">${epData.recapCount} Recap</span>` : ''}
+            ${skipList}
+          </div>
+          <div class="meta-row" style="gap:4px;">
+            ${page > 1 ? `<button type="button" class="btn btn-xs" id="af-filler-prev">‹ Prev</button>` : ''}
+            ${epData.hasNextPage ? `<button type="button" class="btn btn-xs btn-cyan" id="af-filler-next">Next 100 ›</button>` : ''}
+          </div>
+        </div>
+        <div class="filler-ep-list">
+          ${epData.episodes.map(e => `
+            <div class="filler-ep-row ${e.filler ? 'is-filler' : e.recap ? 'is-recap' : ''}">
+              <span class="badge badge-muted" style="min-width:44px;justify-content:center;">Ep ${e.number}</span>
+              <span style="flex:1;font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${escapeHtml(e.title)}">${escapeHtml(e.title)}</span>
+              ${e.filler ? '<span class="badge badge-amber">FILLER</span>' : e.recap ? '<span class="badge badge-purple">RECAP</span>' : '<span class="badge badge-emerald">CANON</span>'}
+            </div>
+          `).join('')}
+        </div>
+      `;
+      slot.querySelector('#af-filler-prev')?.addEventListener('click', () => loadFillerGuide(page - 1));
+      slot.querySelector('#af-filler-next')?.addEventListener('click', () => loadFillerGuide(page + 1));
+    };
+
+    bodyEl.querySelector('#af-load-filler-btn')?.addEventListener('click', () => loadFillerGuide(1));
+    // Auto-load filler guide for long-running shows (>= 20 eps or ongoing unknown length)
+    if (anime.idMal && (anime.episodes == null || anime.episodes >= 20)) {
+      loadFillerGuide(1);
+    }
+
+    // Load Franchise Watch Order Timeline asynchronously
+    fetchFranchiseRelations(anime.id).then(async (rels) => {
+      if (!activeModalAnime || activeModalAnime.id !== anime.id) return;
+      const host = bodyEl.querySelector('#af-franchise-area');
+      const sec = bodyEl.querySelector('#af-franchise-section');
+      if (!host) return;
+      if (!rels.length) {
+        if (sec) sec.hidden = true;
+        return;
+      }
+      await translateForeignTitlesBatch(rels.map(r => r.anime));
+      if (!activeModalAnime || activeModalAnime.id !== anime.id) return;
+      const wlNow = getState().watchlist;
+      const relLabel = {
+        PREQUEL: '← Prequel',
+        PARENT: '↑ Parent Story',
+        SEQUEL: 'Sequel →',
+        SIDE_STORY: 'Side Story',
+        SPIN_OFF: 'Spin-off',
+        ALTERNATIVE: 'Alternative',
+        SUMMARY: 'Recap'
+      };
+      const pre = rels.filter(r => r.relationType === 'PREQUEL' || r.relationType === 'PARENT');
+      const post = rels.filter(r => r.relationType !== 'PREQUEL' && r.relationType !== 'PARENT');
+      const renderRelCard = (r) => {
+        const a = r.anime;
+        const st = wlNow[a.id]?.status || '';
+        return `
+          <button type="button" class="franchise-node" data-rel-id="${a.id}" title="Open ${escapeHtml(getDisplayTitle(a))}">
+            <img src="${escapeHtml(getCover(a))}" alt="" loading="lazy">
+            <div style="min-width:0;text-align:left;">
+              <div style="font-size:10px;font-weight:800;color:var(--cyan);text-transform:uppercase;">${escapeHtml(relLabel[r.relationType] || r.relationType)}</div>
+              <div style="font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;">${escapeHtml(getDisplayTitle(a))}</div>
+              <div style="font-size:10.5px;color:var(--text-dim);">${escapeHtml(a.format || '')} ${a.seasonYear || ''} ${a.episodes ? '· ' + a.episodes + 'ep' : ''}</div>
+              ${st ? `<span class="badge badge-emerald" style="margin-top:3px;font-size:10px;">${escapeHtml(st)}</span>` : ''}
+            </div>
+          </button>
+        `;
+      };
+      const currentNode = `
+        <div class="franchise-node current">
+          <img src="${escapeHtml(cover)}" alt="">
+          <div style="min-width:0;text-align:left;">
+            <div style="font-size:10px;font-weight:800;color:var(--amber);text-transform:uppercase;">★ Viewing Now</div>
+            <div style="font-size:12px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px;">${escapeHtml(title)}</div>
+            <div style="font-size:10.5px;color:var(--text-dim);">${escapeHtml(anime.format || '')} ${anime.seasonYear || ''}</div>
+          </div>
+        </div>
+      `;
+      host.innerHTML = `<div class="franchise-strip">${pre.map(renderRelCard).join('')}${currentNode}${post.map(renderRelCard).join('')}</div>`;
+      host.querySelectorAll('[data-rel-id]').forEach(btn => {
+        btn.addEventListener('click', () => openDetailModal(Number(btn.dataset.relId)));
+      });
+    });
 
     // Load Multi-Source metadata in parallel
     try {
@@ -3012,6 +3638,7 @@
     TTL_STABLE,
     WATCHLIST_STATUSES,
     DUB_OPTIONS,
+    PRESET_CUSTOM_TAGS,
     PLATFORM_CONFIG,
     PLATFORM_BY_ID,
     MEDIA_CARD_FIELDS,
@@ -3022,6 +3649,15 @@
     getPremiereInfo,
     UPCOMING_BUCKETS,
     classifyUpcomingHorizon,
+    formatDurationMinutes,
+    getRuntimeInfo,
+    getCatchUpInfo,
+    computeWatchStats,
+    fetchWatchlistLiveStatus,
+    fetchFranchiseRelations,
+    fetchJikanEpisodes,
+    generateScheduleIcs,
+    downloadTextFile,
     escapeHtml,
     stripHtml,
     safeUrl,
