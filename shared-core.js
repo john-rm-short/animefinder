@@ -2265,44 +2265,87 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
+  // Global AniList rate-limit pacer + in-flight deduplication (prevents burst HTTP 429s)
+  let anilistQueue = Promise.resolve();
+  let anilistNextAllowedAt = 0;
+  const anilistInflight = new Map();
+
+  function scheduleAnilistSlot(fn) {
+    const run = async () => {
+      const wait = anilistNextAllowedAt - Date.now();
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      anilistNextAllowedAt = Date.now() + 850;
+      return fn();
+    };
+    const p = anilistQueue.then(run, run);
+    anilistQueue = p.catch(() => {});
+    return p;
+  }
+
   async function anilistQuery(query, variables = {}, { cacheKey = null, ttl = TTL_DYNAMIC } = {}) {
     if (cacheKey) {
       const cached = await cacheGet(cacheKey);
       if (cached) return cached;
+      if (anilistInflight.has(cacheKey)) return anilistInflight.get(cacheKey);
     }
 
-    let lastErr = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        const res = await fetch('https://graphql.anilist.co', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json'
-          },
-          body: JSON.stringify({ query, variables })
-        });
+    const exec = async () => {
+      let lastErr = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const outcome = await scheduleAnilistSlot(async () => {
+            const res = await fetch('https://graphql.anilist.co', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Accept: 'application/json'
+              },
+              body: JSON.stringify({ query, variables })
+            });
 
-        if (res.status === 429) {
-          const waitMs = (Number(res.headers.get('Retry-After')) || 2) * 1000;
-          await new Promise(r => setTimeout(r, Math.min(waitMs, 4000)));
-          continue;
+            if (res.status === 429) {
+              const retrySec = Number(res.headers.get('Retry-After')) || (3 * (attempt + 1));
+              const waitMs = Math.min(Math.max(retrySec * 1000, 2500), 15000);
+              anilistNextAllowedAt = Math.max(anilistNextAllowedAt, Date.now() + waitMs);
+              return { rateLimited: true, retrySec, waitMs };
+            }
+            const json = await res.json();
+            if (!res.ok || json.errors) {
+              const msg = json.errors?.[0]?.message || `AniList HTTP ${res.status}`;
+              throw new Error(msg);
+            }
+            return { data: json.data };
+          });
+
+          if (outcome.rateLimited) {
+            lastErr = new Error(`AniList rate limit reached (HTTP 429). Please wait ~${outcome.retrySec}s and click Retry.`);
+            if (attempt < 3) {
+              await new Promise(r => setTimeout(r, outcome.waitMs));
+              continue;
+            }
+            throw lastErr;
+          }
+
+          if (cacheKey && outcome.data) {
+            await cacheSet(cacheKey, outcome.data, ttl);
+          }
+          return outcome.data;
+        } catch (err) {
+          lastErr = err;
+          // Don't retry GraphQL validation/syntax errors (400)
+          if (/complexity|syntax|cannot query|variable/i.test(String(err.message || ''))) break;
+          if (attempt < 3) await new Promise(r => setTimeout(r, 1200 * (attempt + 1)));
         }
-        const json = await res.json();
-        if (!res.ok || json.errors) {
-          const msg = json.errors?.[0]?.message || `AniList HTTP ${res.status}`;
-          throw new Error(msg);
-        }
-        if (cacheKey && json.data) {
-          await cacheSet(cacheKey, json.data, ttl);
-        }
-        return json.data;
-      } catch (err) {
-        lastErr = err;
-        if (attempt < 2) await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
       }
+      throw lastErr || new Error('AniList request failed (network or rate limit)');
+    };
+
+    const promise = exec();
+    if (cacheKey) {
+      anilistInflight.set(cacheKey, promise);
+      promise.finally(() => anilistInflight.delete(cacheKey));
     }
-    throw lastErr || new Error('AniList request failed');
+    return promise;
   }
 
   async function fetchAnimeById(id) {

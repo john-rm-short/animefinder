@@ -14,7 +14,7 @@
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="./icon.svg">
   <link rel="manifest" href="./manifest.webmanifest">
-  <link rel="stylesheet" href="./styles.css?v=20261229d">
+  <link rel="stylesheet" href="./styles.css?v=20261229e">
 </head>
 <body>
   <div id="af-nav-host"></div>
@@ -138,7 +138,7 @@
     </div>
   </main>
 
-  <script src="./shared-core.js?v=20261229d"></script>
+  <script src="./shared-core.js?v=20261229e"></script>
   <script>
     (function () {
       'use strict';
@@ -696,14 +696,21 @@
             }).catch(() => {});
           }
 
-          // Translate any foreign titles & verify EN dub status in background
+          // Translate any foreign titles in background (no extra AniList request!)
           const poolArr = Array.from(candidateMap.values());
-          Promise.all([
-            AF.translateForeignTitlesBatch(poolArr),
-            AF.verifyDubStatusBatch(poolArr.slice(0, 50))
-          ]).then(() => renderRecommendationsOnly(false));
+          AF.translateForeignTitlesBatch(poolArr).then((n) => {
+            if (n > 0) renderRecommendationsOnly(false);
+          });
         } catch (err) {
-          gridEl.innerHTML = `<div class="empty-state" style="grid-column:1/-1;">Mining failed: ${AF.escapeHtml(err.message)}</div>`;
+          gridEl.innerHTML = `
+            <div class="empty-state" style="grid-column:1/-1;">
+              Mining paused: ${AF.escapeHtml(err.message)}
+              <div style="margin-top:10px;">
+                <button type="button" class="btn btn-primary btn-sm" id="retryMineBtn">↻ Retry Mining</button>
+              </div>
+            </div>
+          `;
+          gridEl.querySelector('#retryMineBtn')?.addEventListener('click', () => mineCandidatePool({ appendDepth: false }));
         } finally {
           isMining = false;
           if (mineBtn) mineBtn.disabled = false;
@@ -1312,18 +1319,18 @@
         renderAll({ showDeltas: false });
       });
 
-      // Boot sequence
+      // Boot sequence (sequentially paced so AniList never sees a burst)
       (async function boot() {
         await hydrateWatchlistDna();
         currentProfile = buildTasteProfile();
         renderDnaSidebar();
-        // If user has fewer than 3 rated shows, auto-open Quick Calibration Deck for instant training!
+        await mineCandidatePool();
+        // If user has fewer than 3 rated shows, auto-open Quick Calibration Deck after primary mine finishes
         if (currentProfile.ratedCount < 3) {
           document.getElementById('calibrationDrawer').hidden = false;
           document.getElementById('toggleCalibrateBtn').setAttribute('aria-expanded', 'true');
           loadCalibrationDeck();
         }
-        await mineCandidatePool();
       })();
     })();
   </script>
